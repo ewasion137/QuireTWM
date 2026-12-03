@@ -18,13 +18,18 @@ static LRESULT CALLBACK KeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         return CallNextHookEx(g_keyboard_hook, nCode, wParam, lParam);
     }
 
-    bool alt_down =
-        (kbd->flags & LLKHF_ALTDOWN) || ((GetKeyState(VK_MENU) & 0x8000) != 0);
+    if (!g_alttab_active &&
+        (!g_overlay_hwnd || !IsWindowVisible(g_overlay_hwnd))) {
+        return CallNextHookEx(g_keyboard_hook, nCode, wParam, lParam);
+    }
+
+    bool alt_down = (kbd->flags & LLKHF_ALTDOWN) ||
+                    ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
 
     if (kbd->vkCode == VK_TAB && alt_down) {
         if (wParam == WM_SYSKEYDOWN || wParam == WM_KEYDOWN) {
             g_alttab_active = true;
-            bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool shift_down = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
             if (g_overlay_hwnd && IsWindow(g_overlay_hwnd)) {
                 PostMessageA(g_overlay_hwnd, WM_QUIRE_ALTTAB,
                              shift_down ? 1 : 0, 0);

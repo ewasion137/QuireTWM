@@ -20,7 +20,7 @@ local state = {
     is_pinned = false,
     now = 0.0,
 
-    tab_pill_x = 0.0,
+    tab_pill_offset = 16.0,
     tab_pill_vx = 0.0,
     tab_pill_init = false,
 
@@ -362,14 +362,14 @@ function isle.update(now, dt)
         end
     end
     local tab_w = (state.w - 28) / #tabs
-    local target_pill_x = state.x + 14 + (active_idx - 1) * tab_w + 2
+    local target_pill_offset = 14 + (active_idx - 1) * tab_w + 2
     if not state.tab_pill_init or state.h < 70 then
-        state.tab_pill_x = target_pill_x
+        state.tab_pill_offset = target_pill_offset
         state.tab_pill_vx = 0.0
         state.tab_pill_init = true
     else
-        state.tab_pill_x, state.tab_pill_vx = solve_spring(state.tab_pill_x, state.tab_pill_vx, target_pill_x, 340, 26,
-            1.0, dt)
+        state.tab_pill_offset, state.tab_pill_vx = solve_spring(state.tab_pill_offset, state.tab_pill_vx,
+            target_pill_offset, 340, 26, 1.0, dt)
     end
 end
 
@@ -677,14 +677,29 @@ function isle.on_keyboard_input(vk, char, ctrl_down, shift_down)
                 end
             end
             return true
-        elseif vk == 0x08 then -- Ctrl + Backspace
+        elseif vk == 0x08 then
             if state.note_all_selected then
                 state.note_text = ""
                 state.note_cursor = 0
                 state.note_all_selected = false
-            else
-                state.note_text = state.note_text:gsub("%s*[%w_]+%s*$", "")
-                state.note_cursor = utf8_char_count(state.note_text)
+            elseif state.note_cursor > 0 then
+                local before = utf8_slice_before(state.note_text, state.note_cursor)
+                local after_off = utf8.offset(state.note_text, state.note_cursor + 1)
+                local after = after_off and state.note_text:sub(after_off) or ""
+
+                local trimmed = before:gsub("[%s]+$", "")
+                while #trimmed > 0 do
+                    local last_len = utf8_char_count(trimmed)
+                    local ch_off = utf8.offset(trimmed, last_len)
+                    local ch = ch_off and trimmed:sub(ch_off) or ""
+                    if ch:match("%s") then
+                        break
+                    end
+                    trimmed = ch_off and trimmed:sub(1, ch_off - 1) or ""
+                end
+
+                state.note_text = trimmed .. after
+                state.note_cursor = utf8_char_count(trimmed)
             end
             save_note()
             return true
@@ -888,9 +903,10 @@ function isle.draw(opt_now)
     local tab_y = iy + 12
     local tabs = {"media", "timer", "notes", "system"}
     local tab_w = (iw - 28) / #tabs
+    local pill_x = ix + (state.tab_pill_offset or 16.0)
 
-    ui.fill_rounded_rect(state.tab_pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.22)
-    ui.draw_rounded_rect(state.tab_pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.60, 1.0)
+    ui.fill_rounded_rect(pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.22)
+    ui.draw_rounded_rect(pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.60, 1.0)
 
     for i, tname in ipairs(tabs) do
         local tx = ix + 14 + (i - 1) * tab_w
@@ -903,8 +919,7 @@ function isle.draw(opt_now)
         local tw = ui.measure_text(title_cap, 10, t.font_family)
         local c_val = is_sel and 1.0 or (is_hov and 0.88 or 0.60)
         ui.draw_text(title_cap, tx + math.floor((tab_w - tw) * 0.5), tab_y + 6, 10, c_val,
-            is_sel and 1.0 or (is_hov and 0.90 or 0.62), is_sel and 1.0 or (is_hov and 0.95 or 0.70), 1.0,
-            t.font_family)
+            is_sel and 1.0 or (is_hov and 0.90 or 0.62), is_sel and 1.0 or (is_hov and 0.95 or 0.70), 1.0, t.font_family)
     end
 
     ui.draw_line(ix + 14, iy + 44, ix + iw - 14, iy + 44, 0.16, 0.18, 0.24, 0.5, 1.0)
@@ -948,8 +963,8 @@ function isle.draw(opt_now)
         local h_prog = is_rect_hovered(px, prog_y - 4, pw, 16)
         ui.fill_rounded_rect(px, prog_y + 2, pw, h_prog and 7 or 5, 3, 0.12, 0.14, 0.18, 0.9)
         if prog_frac > 0 then
-            ui.fill_rounded_rect(px, prog_y + 2, math.floor(pw * prog_frac), h_prog and 7 or 5, 3, accent[1],
-                accent[2], accent[3], 1.0)
+            ui.fill_rounded_rect(px, prog_y + 2, math.floor(pw * prog_frac), h_prog and 7 or 5, 3, accent[1], accent[2],
+                accent[3], 1.0)
         end
         ui.draw_text(dur_str, ix + iw - 54, prog_y - 1, 9, 0.65, 0.68, 0.75, 0.95, t.font_family)
 
@@ -1049,8 +1064,9 @@ function isle.draw(opt_now)
         local is_running = is_sw and state.stopwatch_running or state.timer_running
         local btn_w = (iw - 48) / 2
         local h_st = is_rect_hovered(ix + 20, act_y, btn_w, 28)
-        ui.fill_rounded_rect(ix + 20, act_y, btn_w, 28, 4, is_running and (h_st and 0.55 or 0.45) or
-            (h_st and 0.22 or 0.15), is_running and (h_st and 0.20 or 0.15) or (h_st and 0.45 or 0.35), 0.22, 0.9)
+        ui.fill_rounded_rect(ix + 20, act_y, btn_w, 28, 4,
+            is_running and (h_st and 0.55 or 0.45) or (h_st and 0.22 or 0.15),
+            is_running and (h_st and 0.20 or 0.15) or (h_st and 0.45 or 0.35), 0.22, 0.9)
         local start_txt = is_running and "Pause" or "Start"
         local st_w = ui.measure_text(start_txt, 10, t.font_family)
         ui.draw_text(start_txt, ix + 20 + math.floor((btn_w - st_w) * 0.5), act_y + 8, 10, 0.95, 0.98, 1.0, 1.0,
@@ -1084,8 +1100,8 @@ function isle.draw(opt_now)
         end
 
         local by = iy + 162
-        ui.draw_text(is_editing and "Arrows/Home/End, Ctrl+A/C/V. Enter to save" or "Click box to edit notes",
-            ix + 20, by + 6, 9, 0.45, 0.48, 0.55, 0.9, t.font_family)
+        ui.draw_text(is_editing and "Arrows/Home/End, Ctrl+A/C/V. Enter to save" or "Click box to edit notes", ix + 20,
+            by + 6, 9, 0.45, 0.48, 0.55, 0.9, t.font_family)
 
         local h_clr = is_rect_hovered(ix + iw - 136, by, 54, 24)
         ui.fill_rounded_rect(ix + iw - 136, by, 54, 24, 4, h_clr and 0.22 or 0.14, h_clr and 0.24 or 0.16,
@@ -1098,7 +1114,8 @@ function isle.draw(opt_now)
 
     elseif state.active_tab == "system" then
         local sy = iy + 52
-        ui.draw_text("CPU Load (30s): " .. state.cached_cpu .. "%", ix + 20, sy, 10, 0.75, 0.78, 0.85, 1.0, t.font_family)
+        ui.draw_text("CPU Load (30s): " .. state.cached_cpu .. "%", ix + 20, sy, 10, 0.75, 0.78, 0.85, 1.0,
+            t.font_family)
 
         local gx = ix + 20
         local gy = sy + 18

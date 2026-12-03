@@ -13,6 +13,8 @@ local anims = require("animsdef")
 alttab = require("alttab")
 launcher = require("launcher")
 local ribbon_layout = require("ribbon")
+local wsstrip = require("wsstrip")
+Quire.wsstrip = wsstrip
 
 Quire.minimap = minimap
 Quire.isle = isle
@@ -62,6 +64,7 @@ Quire.config = {
     enable_minimap = true,
     smart_gaps = true,
     smart_borders = false,
+    enable_ws_strip = true,
     inactive_opacity = 0.90
 }
 
@@ -234,65 +237,37 @@ local function apply_rules(hwnd, title, class)
             local fy = wy + math.floor((wh - fh) / 2)
 
             Quire.floating_rects[hwnd] = {fx, fy, fw, fh}
-            wm.move_window(hwnd, fx, fy, fw, fh)
+            wm.move_window(hwnd, fx, fy, fw, fh, true)
             return true
         end
     end
     return false
 end
 
-local function layout_columns(ws_id, wx, wy, ww, wh, cfg)
-    local ws = get_ws(ws_id)
-    local cols = ws.columns
-    if #cols == 0 then
-        return 0
-    end
-
-    local is_smart = cfg.smart_gaps and (#cols == 1 and #cols[1].windows == 1) and not Quire.overview_active
-    local gaps_in = is_smart and 0 or cfg.gaps_in
-    local gaps_out = is_smart and 0 or cfg.gaps_out
-
-    local avail_w = ww - (gaps_out * 2)
-    local avail_h = wh - (gaps_out * 2)
-    local cur_x = wx + gaps_out
-
-    for c_idx, col in ipairs(cols) do
-        local col_w = is_smart and avail_w or math.floor(avail_w * (col.width or cfg.default_column_width))
-        local num_wins = #col.windows
-        local total_gap_h = (num_wins - 1) * gaps_in
-        local win_h = math.floor((avail_h - total_gap_h) / math.max(1, num_wins))
-
-        local cur_y = wy + gaps_out
-        for r_idx, hwnd in ipairs(col.windows) do
-            local h = win_h
-            if r_idx == num_wins then
-                h = (wy + gaps_out + avail_h) - cur_y
-            end
-
-            Quire.window_targets[hwnd] = {
-                world_x = cur_x,
-                y = cur_y,
-                w = col_w,
-                h = h
-            }
-            cur_y = cur_y + h + gaps_in
-        end
-        cur_x = cur_x + col_w + gaps_in
-    end
-    return cur_x - gaps_in + gaps_out
-end
-
 local applied_opacities = {}
-
-function Quire.is_floating(hwnd)
-    return Quire.floating_windows[hwnd] == true
-end
 
 function Quire.on_float_drag_end(hwnd)
     if Quire.floating_windows[hwnd] and wm.is_window(hwnd) then
         local rx, ry, rw, rh = wm.get_window_rect(hwnd)
         if rx then
             Quire.floating_rects[hwnd] = {rx, ry, rw, rh}
+        end
+    end
+end
+
+local function set_window_alpha(hwnd, target)
+    if not wm.set_window_opacity or not wm.is_window(hwnd) then
+        applied_opacities[hwnd] = nil
+        return
+    end
+    target = math.max(0.0, math.min(1.0, target))
+    local effective_prev = applied_opacities[hwnd] or 1.0
+    if math.abs(effective_prev - target) > 0.004 then
+        wm.set_window_opacity(hwnd, target)
+        if target >= 0.999 then
+            applied_opacities[hwnd] = nil
+        else
+            applied_opacities[hwnd] = target
         end
     end
 end
@@ -307,38 +282,15 @@ function Quire.update_opacities()
     end
     cfg_op = math.max(0.2, math.min(1.0, cfg_op))
 
-    local function apply(hwnd, target)
-        if not wm.is_window(hwnd) then
-            applied_opacities[hwnd] = nil
-            return
-        end
-        if applied_opacities[hwnd] ~= target then
-            wm.set_window_opacity(hwnd, target)
-            if target >= 0.999 then
-                applied_opacities[hwnd] = nil
-            else
-                applied_opacities[hwnd] = target
-            end
-        end
-    end
-
-    if cfg_op >= 0.999 then
-        local to_clear = {}
-        for hwnd, _ in pairs(applied_opacities) do
-            table.insert(to_clear, hwnd)
-        end
-        for _, hwnd in ipairs(to_clear) do
-            apply(hwnd, 1.0)
-        end
-        return
-    end
-
     local ws = get_ws(Quire.current_workspace)
     for _, col in ipairs(ws.columns) do
         for _, hwnd in ipairs(col.windows) do
             if not Quire.closing_windows[hwnd] and not Quire.transferring_windows[hwnd] then
                 local is_active = (hwnd == Quire.focused_window) or Quire.fullscreen_windows[hwnd]
-                apply(hwnd, is_active and 1.0 or cfg_op)
+                local base_alpha = is_active and 1.0 or cfg_op
+                local curr = Quire.window_currents[hwnd]
+                local edge_a = (curr and curr.edge_alpha) or 1.0
+                set_window_alpha(hwnd, base_alpha * edge_a)
             end
         end
     end
@@ -346,15 +298,16 @@ function Quire.update_opacities()
     for hwnd, _ in pairs(Quire.floating_windows) do
         if not Quire.closing_windows[hwnd] and not Quire.transferring_windows[hwnd] then
             local is_active = (hwnd == Quire.focused_window) or Quire.fullscreen_windows[hwnd]
-            apply(hwnd, is_active and 1.0 or cfg_op)
+            set_window_alpha(hwnd, is_active and 1.0 or cfg_op)
         end
     end
 
     if Quire.scratchpad_hwnd and Quire.scratchpad_visible then
         local is_active = (Quire.scratchpad_hwnd == Quire.focused_window)
-        apply(Quire.scratchpad_hwnd, is_active and 1.0 or cfg_op)
+        set_window_alpha(Quire.scratchpad_hwnd, is_active and 1.0 or cfg_op)
     end
 end
+
 
 function Quire.retile()
     local wx, wy, ww, wh = wm.get_work_area()
@@ -383,7 +336,7 @@ function Quire.retile()
     end
 
     layout.clean_columns(ws, function(hwnd)
-        return wm.is_window(hwnd) and not Quire.floating_windows[hwnd]
+        return wm.is_window(hwnd) and not Quire.closing_windows[hwnd]
     end)
 
     if Quire.animating_ws then
@@ -475,6 +428,7 @@ function Quire.toggle_scratchpad()
             end
         end
     end
+    Quire.update_opacities()
     trigger_hud()
 end
 
@@ -545,6 +499,27 @@ function Quire.mark_scratchpad()
 end
 
 Quire.on_mouse_down = function(mx, my)
+    if Quire.overview_active then
+        local ws = get_ws(Quire.current_workspace)
+        for _, col in ipairs(ws.columns) do
+            for _, hwnd in ipairs(col.windows) do
+                local curr = Quire.window_currents[hwnd]
+                if curr and not curr.cloaked then
+                    local cw = curr.render_w or curr.w
+                    local ch = curr.render_h or curr.h
+                    if mx >= curr.x and mx <= (curr.x + cw) and my >= curr.y and my <= (curr.y + ch) then
+                        Quire.focused_window = hwnd
+                        Quire.overview_active = false
+                        wm.focus_window(hwnd)
+                        Quire.retile()
+                        trigger_hud()
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
     if Quire.config.enable_minimap ~= false and Quire.minimap and Quire.minimap.on_mouse_down then
         if Quire.minimap.on_mouse_down(mx, my) then
             return true
@@ -557,7 +532,7 @@ Quire.on_mouse_down = function(mx, my)
     return false
 end
 
-local original_on_keyboard_input = Quire.on_keyboard_input
+
 Quire.on_keyboard_input = function(vk, char, ctrl, shift)
     if Quire.isle and Quire.isle.on_keyboard_input then
         if Quire.isle.on_keyboard_input(vk, char, ctrl, shift) then
@@ -566,12 +541,10 @@ Quire.on_keyboard_input = function(vk, char, ctrl, shift)
     end
 
     if Quire.launcher_active and launcher.on_key then
-        return launcher.on_key(vk, char)
+        return launcher.on_key(vk, char, ctrl)
     end
     return false
 end
-
-local last_pan_mx, last_pan_my = nil, nil
 
 Quire.on_mouse_move = function(mx, my)
     if Quire.config.enable_isle ~= false and Quire.isle and Quire.isle.update_mouse then
@@ -586,6 +559,10 @@ Quire.on_mouse_move = function(mx, my)
         if Quire.floating_windows[Quire.focused_window] or Quire.focused_window == Quire.scratchpad_hwnd then
             return
         end
+    end
+
+    if Quire.config.enable_ws_strip ~= false and Quire.wsstrip and Quire.wsstrip.update_mouse then
+        Quire.wsstrip.update_mouse(mx, my)
     end
 
     if math.abs(camera_x - camera_target_x) > 1.0 then
@@ -669,10 +646,12 @@ function Quire.save_session()
                 for _, hwnd in ipairs(col.windows) do
                     if wm.is_window(hwnd) then
                         local proc = wm.get_process_name and wm.get_process_name(hwnd) or ""
+                        local path = wm.get_process_path and wm.get_process_path(hwnd) or ""
                         local class = wm.get_class_name(hwnd)
                         local title = wm.get_window_title(hwnd)
                         table.insert(win_data, {
                             proc = proc,
+                            path = path,
                             class = class,
                             title = title
                         })
@@ -749,8 +728,7 @@ function Quire.restore_session()
             }
 
             for _, saved_win in ipairs(col_info.windows) do
-                local target_proc = saved_win.proc:lower()
-                local target_class = saved_win.class:lower()
+                local target_proc = (saved_win.proc or ""):lower()
                 local matched_hwnd = nil
 
                 for _, candidate in ipairs(available_windows) do
@@ -773,8 +751,9 @@ function Quire.restore_session()
                         wm.cloak_window(matched_hwnd, false)
                     end
                 else
-                    if saved_win.proc ~= "" then
-                        wm.spawn(saved_win.proc)
+                    local spawn_target = (saved_win.path and saved_win.path ~= "") and saved_win.path or saved_win.proc
+                    if spawn_target and spawn_target ~= "" then
+                        wm.spawn(spawn_target)
                         table.insert(Quire.pending_session, {
                             proc = target_proc,
                             ws_id = ws_id,
@@ -945,25 +924,45 @@ end
 
 local function park_inactive_workspaces()
     for ws_id, ws in pairs(Quire.workspaces) do
-        if ws_id ~= Quire.current_workspace and ws_id ~= Quire.animating_ws then
-            for _, col in ipairs(ws.columns) do
-                for _, hwnd in ipairs(col.windows) do
-                    wm.cloak_window(hwnd, true)
-                end
-            end
-        else
-            for _, col in ipairs(ws.columns) do
-                for _, hwnd in ipairs(col.windows) do
+        local keep_visible = (ws_id == Quire.current_workspace or ws_id == Quire.animating_ws)
+        for _, col in ipairs(ws.columns) do
+            for _, hwnd in ipairs(col.windows) do
+                if keep_visible then
                     wm.cloak_window(hwnd, false)
+                    local curr = Quire.window_currents[hwnd]
+                    if curr then
+                        curr.cloaked = false
+                        curr.needs_sync = true
+                    end
+                else
+                    wm.cloak_window(hwnd, true)
+                    local curr = Quire.window_currents[hwnd]
+                    if curr then
+                        curr.cloaked = true
+                    end
                 end
             end
         end
     end
 end
 
+
 function Quire.switch_workspace(target_ws)
     if target_ws == Quire.current_workspace then
         return
+    end
+
+    if Quire.animating_ws and Quire.animating_ws ~= target_ws then
+        local interrupted_ws = get_ws(Quire.animating_ws)
+        for _, col in ipairs(interrupted_ws.columns) do
+            for _, hwnd in ipairs(col.windows) do
+                wm.cloak_window(hwnd, true)
+                local curr = Quire.window_currents[hwnd]
+                if curr then
+                    curr.cloaked = true
+                end
+            end
+        end
     end
 
     local old_ws = Quire.current_workspace
@@ -974,6 +973,7 @@ function Quire.switch_workspace(target_ws)
     Quire.anim_direction = direction
     Quire.current_workspace = target_ws
     Quire.suppress_switch_until = get_wall_time() + 1.2
+    Quire.anim_old_cam_x = camera_x
 
     park_inactive_workspaces()
 
@@ -1004,6 +1004,7 @@ function Quire.switch_workspace(target_ws)
                         vy = 0,
                         vw = 0,
                         vh = 0,
+                        cloaked = false,
                         needs_sync = true
                     }
                     Quire.window_currents[hwnd] = curr
@@ -1018,6 +1019,7 @@ function Quire.switch_workspace(target_ws)
                     curr.vh = 0.0
                     curr.x = target.world_x
                     curr.y = target.y + (direction * sh)
+                    curr.cloaked = false
                     curr.needs_sync = true
                 end
             end
@@ -1037,6 +1039,7 @@ function Quire.switch_workspace(target_ws)
     end
     Quire.retile()
 end
+
 
 function Quire.move_to_workspace(target_ws)
     local fg = wm.get_foreground_window()
@@ -1281,7 +1284,7 @@ function Quire.toggle_floating()
         local fy = wy + math.floor((wh - fh) / 2)
 
         Quire.floating_rects[focused] = {fx, fy, fw, fh}
-        wm.move_window(focused, fx, fy, fw, fh)
+        wm.move_window(focused, fx, fy, fw, fh, true)
         if wm.set_topmost then
             wm.set_topmost(focused, true)
         end
@@ -1291,6 +1294,50 @@ function Quire.toggle_floating()
     end
     trigger_hud()
 end
+
+local function draw_ws_strip(wx, wy, ww, wh)
+    local active_list = {}
+    for i = 1, 9 do
+        local w = Quire.workspaces[i]
+        if i == Quire.current_workspace or (w and w.columns and #w.columns > 0) then
+            table.insert(active_list, i)
+        end
+    end
+    if #active_list == 0 then
+        return
+    end
+
+    local accent = Quire.config.border_active or Quire.theme.active_border_color
+    local item_gap = 6
+    local total_h = 0
+    for _, id in ipairs(active_list) do
+        total_h = total_h + ((id == Quire.current_workspace) and 22 or 10) + item_gap
+    end
+    total_h = total_h - item_gap
+
+    local sx = wx + 4
+    local sy = wy + math.floor((wh - total_h) * 0.5)
+    local cur_y = sy
+
+    for _, id in ipairs(active_list) do
+        local is_cur = (id == Quire.current_workspace)
+        local pill_h = is_cur and 22 or 10
+        local pill_w = is_cur and 5 or 3
+        local px = is_cur and sx or (sx + 1)
+
+        if is_cur then
+            if ui.draw_glow_rounded_rect then
+                ui.draw_glow_rounded_rect(px, cur_y, pill_w, pill_h, 2.5, accent[1], accent[2], accent[3], 0.85, 0.8,
+                    2.0)
+            end
+            ui.fill_rounded_rect(px, cur_y, pill_w, pill_h, 2.5, accent[1], accent[2], accent[3], 0.95)
+        else
+            ui.fill_rounded_rect(px, cur_y, pill_w, pill_h, 1.5, 0.55, 0.58, 0.65, 0.45)
+        end
+        cur_y = cur_y + pill_h + item_gap
+    end
+end
+
 
 function Quire.toggle_fullscreen()
     local focused = Quire.focused_window
@@ -1467,27 +1514,47 @@ Quire.on_render_overlay = function()
     for hwnd, tr in pairs(Quire.transferring_windows) do
         local progress = (now - tr.start_time) / tr.duration
         if progress >= 1.0 then
+            if wm.clear_window_clip then
+                wm.clear_window_clip(hwnd)
+            end
+            wm.cloak_window(hwnd, true)
             wm.move_window(hwnd, -20000, -20000, 0, 0)
-            wm.set_window_opacity(hwnd, 1.0)
+            set_window_alpha(hwnd, 1.0)
             Quire.transferring_windows[hwnd] = nil
         else
             local ease_val = anims.easings.ease_in(progress)
             local cur_y = math.floor(tr.start_y + (tr.target_y - tr.start_y) * ease_val)
-            wm.move_window(hwnd, tr.start_x, cur_y, tr.w, tr.h)
-            wm.set_window_opacity(hwnd, 1.0 - ease_val)
+            local on_mon = (tr.start_x + tr.w > wx) and (tr.start_x < wx + ww) and (cur_y + tr.h > wy) and
+                               (cur_y < wy + wh)
+            if not on_mon then
+                wm.cloak_window(hwnd, true)
+            else
+                wm.move_window(hwnd, tr.start_x, cur_y, tr.w, tr.h)
+                if wm.clip_window_to_rect then
+                    if tr.start_x < wx or tr.start_x + tr.w > wx + ww or cur_y < wy or cur_y + tr.h > wy + wh then
+                        wm.clip_window_to_rect(hwnd, wx, wy, ww, wh)
+                    elseif wm.clear_window_clip then
+                        wm.clear_window_clip(hwnd)
+                    end
+                end
+                set_window_alpha(hwnd, 1.0 - ease_val)
+            end
         end
     end
 
     for hwnd, cl in pairs(Quire.closing_windows) do
         local progress = (now - cl.start_time) / cl.duration
         if progress >= 1.0 then
+            if wm.clear_window_clip then
+                wm.clear_window_clip(hwnd)
+            end
             wm.close_window(hwnd)
             Quire.closing_windows[hwnd] = nil
         else
             local ease_val = anims.easings.ease_out(progress)
             local gx, gy, gw, gh, alpha = anims.calc_close_geometry(cl.mode, ease_val, cl.x, cl.y, cl.w, cl.h, sh)
             wm.move_window(hwnd, gx, gy, gw, gh)
-            wm.set_window_opacity(hwnd, alpha)
+            set_window_alpha(hwnd, alpha)
         end
     end
 
@@ -1546,6 +1613,10 @@ Quire.on_render_overlay = function()
             for _, col in ipairs(old_ws.columns) do
                 for _, hwnd in ipairs(col.windows) do
                     wm.cloak_window(hwnd, true)
+                    local curr = Quire.window_currents[hwnd]
+                    if curr then
+                        curr.cloaked = true
+                    end
                 end
             end
             Quire.animating_ws = nil
@@ -1558,12 +1629,27 @@ Quire.on_render_overlay = function()
     if Quire.animating_ws then
         local old_ws = get_ws(Quire.animating_ws)
         local old_offset_y = math.floor(camera_y) - (Quire.anim_direction * sh)
+        local old_cam_x = math.floor(Quire.anim_old_cam_x or 0.0)
         for _, col in ipairs(old_ws.columns) do
             for _, hwnd in ipairs(col.windows) do
                 local target = Quire.window_targets[hwnd]
                 if target then
-                    wm.move_window(hwnd, target.world_x - math.floor(camera_x), target.y + old_offset_y, target.w,
-                        target.h)
+                    local ox = target.world_x - old_cam_x
+                    local oy = target.y + old_offset_y
+                    local on_mon = (ox + target.w > wx) and (ox < wx + ww) and (oy + target.h > wy) and (oy < wy + wh)
+                    if not on_mon then
+                        wm.cloak_window(hwnd, true)
+                    else
+                        wm.move_window(hwnd, ox, oy, target.w, target.h, false)
+                        if wm.clip_window_to_rect then
+                            if ox < wx or ox + target.w > wx + ww or oy < wy or oy + target.h > wy + wh then
+                                wm.clip_window_to_rect(hwnd, wx, wy, ww, wh)
+                            elseif wm.clear_window_clip then
+                                wm.clear_window_clip(hwnd)
+                            end
+                        end
+                        wm.cloak_window(hwnd, false)
+                    end
                 end
             end
         end
@@ -1572,9 +1658,6 @@ Quire.on_render_overlay = function()
     local ws = get_ws(Quire.current_workspace)
     local cam_floor_x = math.floor(camera_x)
     local cam_floor_y = math.floor(camera_y)
-
-    local target_zoom = Quire.overview_active and 0.72 or 1.0
-    Quire.overview_zoom = Quire.overview_zoom + (target_zoom - Quire.overview_zoom) * math.min(1.0, dt * 14.0)
 
     if Quire.scratchpad_hwnd and wm.is_window(Quire.scratchpad_hwnd) then
         local sp_w = math.floor(ww * 0.70)
@@ -1591,8 +1674,11 @@ Quire.on_render_overlay = function()
         end
     end
 
-    local mid_x = wx + math.floor(ww * 0.5)
-    local mid_y = wy + math.floor(wh * 0.5)
+    local cfg_op = cfg.inactive_opacity
+    if cfg_op == nil then
+        cfg_op = 1.0
+    end
+    cfg_op = math.max(0.2, math.min(1.0, cfg_op))
 
     for _, col in ipairs(ws.columns) do
         for _, hwnd in ipairs(col.windows) do
@@ -1615,10 +1701,11 @@ Quire.on_render_overlay = function()
                             vy = 0,
                             vw = 0,
                             vh = 0,
+                            edge_alpha = 1.0,
+                            cloaked = false,
                             needs_sync = true
                         }
                         Quire.window_currents[hwnd] = curr
-                        wm.move_window(hwnd, curr.x, curr.y, curr.w, curr.h)
                     else
                         curr.world_x, curr.vx = solve_spring(curr.world_x or target.world_x, curr.vx or 0,
                             target.world_x, sp.stiffness, sp.damping, sp.mass, dt)
@@ -1626,51 +1713,77 @@ Quire.on_render_overlay = function()
                             sp.stiffness, sp.damping, sp.mass, dt)
                         curr.w, curr.vw = solve_spring(curr.w, curr.vw, target.w, sp.stiffness, sp.damping, sp.mass, dt)
                         curr.h, curr.vh = solve_spring(curr.h, curr.vh, target.h, sp.stiffness, sp.damping, sp.mass, dt)
+                    end
 
-                        local norm_x = math.floor(curr.world_x) - cam_floor_x
-                        local norm_y = math.floor(curr.world_y) + cam_floor_y
-                        local norm_w = math.floor(curr.w)
-                        local norm_h = math.floor(curr.h)
+                    local final_x = math.floor(curr.world_x) - cam_floor_x
+                    local final_y = math.floor(curr.world_y) + cam_floor_y
+                    local final_w = math.floor(curr.w)
+                    local final_h = math.floor(curr.h)
 
-                        local final_x, final_y, final_w, final_h = norm_x, norm_y, norm_w, norm_h
+                    curr.x = final_x
+                    curr.y = final_y
+                    curr.render_w = final_w
+                    curr.render_h = final_h
 
-                        if Quire.overview_zoom < 0.998 then
-                            local rel_cx = (norm_x + norm_w * 0.5) - mid_x
-                            local rel_cy = (norm_y + norm_h * 0.5) - mid_y
-                            final_w = math.max(10, math.floor(norm_w * Quire.overview_zoom))
-                            final_h = math.max(10, math.floor(norm_h * Quire.overview_zoom))
-                            final_x = math.floor(mid_x + (rel_cx * Quire.overview_zoom) - (final_w * 0.5))
-                            final_y = math.floor(mid_y + (rel_cy * Quire.overview_zoom) - (final_h * 0.5))
+                    local vis_left = math.max(wx, final_x)
+                    local vis_right = math.min(wx + ww, final_x + final_w)
+                    local vis_w = math.max(0, vis_right - vis_left)
+
+                    local vis_top = math.max(wy, final_y)
+                    local vis_bottom = math.min(wy + wh, final_y + final_h)
+                    local vis_h = math.max(0, vis_bottom - vis_top)
+
+                    if vis_w <= 6 or vis_h <= 6 then
+                        curr.edge_alpha = 0.0
+                        if not curr.cloaked then
+                            wm.cloak_window(hwnd, true)
+                            curr.cloaked = true
+                        end
+                    else
+                        local fade_zone_x = math.min(180, math.floor(final_w * 0.25))
+                        local fade_zone_y = math.min(120, math.floor(final_h * 0.20))
+
+                        local ax = 1.0
+                        if fade_zone_x > 0 and vis_w < fade_zone_x then
+                            local t = math.max(0.0, math.min(1.0, vis_w / fade_zone_x))
+                            ax = t * t * (3.0 - 2.0 * t)
                         end
 
-                        curr.x = final_x
-                        curr.y = final_y
-                        curr.render_w = final_w
-                        curr.render_h = final_h
+                        local ay = 1.0
+                        if fade_zone_y > 0 and vis_h < fade_zone_y then
+                            local t = math.max(0.0, math.min(1.0, vis_h / fade_zone_y))
+                            ay = t * t * (3.0 - 2.0 * t)
+                        end
 
-                        local is_visible_on_screen = (final_x + final_w > wx) and (final_x < wx + ww) and
-                                                         (final_y + final_h > wy) and (final_y < wy + wh)
+                        local edge_alpha = math.min(ax, ay)
+                        curr.edge_alpha = edge_alpha
 
-                        if not is_visible_on_screen then
-                            if not curr.cloaked then
-                                wm.cloak_window(hwnd, true)
-                                curr.cloaked = true
-                            end
-                        else
-                            if curr.cloaked then
-                                wm.cloak_window(hwnd, false)
-                                curr.cloaked = false
-                                curr.needs_sync = true
-                            end
-                            local changed =
-                                (curr.ax ~= final_x or curr.ay ~= final_y or curr.aw ~= final_w or curr.ah ~= final_h)
-                            if changed or curr.needs_sync then
-                                wm.move_window(hwnd, final_x, final_y, final_w, final_h, false)
-                                curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
-                                curr.needs_sync = false
+                        local is_win_active = (hwnd == Quire.focused_window) or Quire.fullscreen_windows[hwnd]
+                        local base_alpha = is_win_active and 1.0 or cfg_op
+                        set_window_alpha(hwnd, base_alpha * edge_alpha)
+
+                        local changed = (curr.ax ~= final_x or curr.ay ~= final_y or curr.aw ~= final_w or curr.ah ~=
+                                            final_h)
+                        if changed or curr.needs_sync or curr.cloaked then
+                            wm.move_window(hwnd, final_x, final_y, final_w, final_h, false)
+                            curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
+                            curr.needs_sync = false
+                        end
+
+                        local needs_clip = (final_x < wx) or (final_x + final_w > wx + ww) or (final_y < wy) or
+                                               (final_y + final_h > wy + wh)
+                        if wm.clip_window_to_rect then
+                            if needs_clip then
+                                wm.clip_window_to_rect(hwnd, wx, wy, ww, wh)
+                            elseif wm.clear_window_clip then
+                                wm.clear_window_clip(hwnd)
                             end
                         end
 
+                        if curr.cloaked then
+                            wm.cloak_window(hwnd, false)
+                            curr.cloaked = false
+                        end
                     end
                 end
             end
@@ -1681,7 +1794,7 @@ Quire.on_render_overlay = function()
     local fg_covers_screen = false
     if fg and fg ~= 0 then
         local fx, fy, fw, fh = wm.get_window_rect(fg)
-        if fx <= 2 and fy <= 2 and fw >= sw - 4 and fh >= sh - 4 then
+        if math.abs(fx - wx) <= 4 and math.abs(fy - wy) <= 4 and fw >= ww - 8 and fh >= wh - 8 then
             local is_our_tiled = false
             for _, col in ipairs(ws.columns) do
                 for _, hwnd in ipairs(col.windows) do
@@ -1701,19 +1814,20 @@ Quire.on_render_overlay = function()
         ui.push_clip(wx, wy, ww, wh)
         local is_smart = cfg.smart_gaps and (#ws.columns == 1 and #ws.columns[1].windows == 1) and
                              not Quire.overview_active
-        local win_rounding = is_smart and 0 or math.floor(cfg.rounding * Quire.overview_zoom)
+        local win_rounding = is_smart and 0 or cfg.rounding
         local border_thickness = (is_smart and cfg.smart_borders) and 0 or cfg.border_size
 
         for _, col in ipairs(ws.columns) do
             for _, hwnd in ipairs(col.windows) do
                 if not Quire.closing_windows[hwnd] and not Quire.transferring_windows[hwnd] then
                     local curr = Quire.window_currents[hwnd]
-                    if curr and curr.x > -curr.w and curr.x < sw then
+                    local bw = curr and (curr.render_w or curr.w) or 0
+                    local bh = curr and (curr.render_h or curr.h) or 0
+                    if curr and not curr.cloaked and (curr.x + bw > wx) and (curr.x < wx + ww) then
                         local is_active = (hwnd == Quire.focused_window) and (fg == hwnd)
                         local bx = curr.x
                         local by = curr.y
-                        local bw = curr.render_w or curr.w
-                        local bh = curr.render_h or curr.h
+                        local edge_a = curr.edge_alpha or 1.0
 
                         local handled = false
                         if Quire.hooks.on_draw_window_border then
@@ -1729,7 +1843,8 @@ Quire.on_render_overlay = function()
                                 class = wm.get_class_name(hwnd),
                                 process = wm.get_process_name and wm.get_process_name(hwnd) or "",
                                 rounding = win_rounding,
-                                thickness = border_thickness
+                                thickness = border_thickness,
+                                alpha = edge_a
                             }
                             local ok, res = pcall(Quire.hooks.on_draw_window_border, win_ctx)
                             if ok and res == true then
@@ -1737,27 +1852,30 @@ Quire.on_render_overlay = function()
                             end
                         end
 
-                        if not handled and border_thickness > 0 then
+                        if not handled and border_thickness > 0 and edge_a > 0.01 then
                             local col_color = is_active and cfg.border_active or cfg.border_inactive
                             local offset_x, offset_y = 0, 0
                             if is_active and anims.idle[cfg.idle_mode] then
                                 col_color, offset_x, offset_y = anims.idle[cfg.idle_mode](now, col_color)
                             end
 
+                            local final_a = (col_color[4] or 1.0) * edge_a
+
                             if is_active and ui.draw_glow_rounded_rect then
                                 ui.draw_glow_rounded_rect(bx + offset_x, by + offset_y, bw, bh, win_rounding,
-                                    col_color[1], col_color[2], col_color[3], col_color[4] or 1.0, 1.0, 3.0)
+                                    col_color[1], col_color[2], col_color[3], final_a, 1.0, 3.0)
                             end
 
                             ui.draw_rounded_rect(bx + offset_x, by + offset_y, bw, bh, win_rounding, col_color[1],
-                                col_color[2], col_color[3], col_color[4] or 1.0, border_thickness)
+                                col_color[2], col_color[3], final_a, border_thickness)
                         end
                     end
                 end
             end
         end
-        ui.pop_clip()
 
+        draw_ws_strip(wx, wy, ww, wh)
+        ui.pop_clip()
     end
 
     if Quire.hooks.on_draw_hud then
@@ -1797,6 +1915,7 @@ Quire.on_render_overlay = function()
     alttab.draw()
     launcher.draw(1.0)
 end
+
 
 Quire.on_alttab_action = function(action_type)
     alttab.action(action_type)
@@ -1843,7 +1962,7 @@ local function recheck_tiled_windows()
             local fx = wx + math.floor((ww - fw) / 2)
             local fy = wy + math.floor((wh - fh) / 2)
             Quire.floating_rects[hwnd] = {fx, fy, fw, fh}
-            wm.move_window(hwnd, fx, fy, fw, fh)
+            wm.move_window(hwnd, fx, fy, fw, fh, true)
         end
     end
 end
@@ -2093,7 +2212,8 @@ local initial_config_err = nil
 local config_path = wm.get_config_path()
 local fn, load_err = loadfile(config_path)
 if not fn then
-    if load_err and not tostring(load_err):find("No such file", 1, true) and not tostring(load_err):find("cannot open", 1, true) then
+    if load_err and not tostring(load_err):find("No such file", 1, true) and
+        not tostring(load_err):find("cannot open", 1, true) then
         initial_config_err = "Lua Error: " .. tostring(load_err):gsub("^.*config%.lua:", "line ")
         log("CONFIG FILE ERROR: " .. tostring(load_err))
     end

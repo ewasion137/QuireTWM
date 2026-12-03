@@ -109,21 +109,37 @@ static MediaInfo QueryWinRTMedia() {
         if (len > 0) {
             info.title.assign(len, '\0');
             WideCharToMultiByte(CP_UTF8, 0, full.data(),
-                                static_cast<int>(full.size()), info.title.data(),
-                                len, nullptr, nullptr);
+                                static_cast<int>(full.size()),
+                                info.title.data(), len, nullptr, nullptr);
         }
 
         if (auto playbackInfo = session.GetPlaybackInfo()) {
             info.playing =
                 (playbackInfo.PlaybackStatus() ==
-                 GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                 GlobalSystemMediaTransportControlsSessionPlaybackStatus::
+                     Playing);
         }
 
         if (auto timeline = session.GetTimelineProperties()) {
             auto start = timeline.StartTime();
             auto end = timeline.EndTime();
             auto pos = timeline.Position();
-            info.pos = std::chrono::duration<double>(pos - start).count();
+            double base_pos =
+                std::chrono::duration<double>(pos - start).count();
+
+            if (info.playing) {
+                auto updated = timeline.LastUpdatedTime();
+                if (updated.time_since_epoch().count() > 0) {
+                    double age_sec = std::chrono::duration<double>(
+                                         winrt::clock::now() - updated)
+                                         .count();
+                    if (age_sec > 0.0 && age_sec < 86400.0) {
+                        base_pos += age_sec;
+                    }
+                }
+            }
+
+            info.pos = base_pos;
             info.dur = std::chrono::duration<double>(end - start).count();
             if (info.pos < 0.0)
                 info.pos = 0.0;
@@ -450,9 +466,9 @@ void MediaSeek(double seconds) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         try {
             using namespace winrt::Windows::Media::Control;
-            auto mgr = GlobalSystemMediaTransportControlsSessionManager::
-                           RequestAsync()
-                               .get();
+            auto mgr =
+                GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .get();
             if (mgr) {
                 if (auto session = mgr.GetCurrentSession()) {
                     double targetSec = seconds;
@@ -461,7 +477,8 @@ void MediaSeek(double seconds) {
                             std::chrono::duration<double>(timeline.StartTime())
                                 .count();
                     }
-                    int64_t ticks = static_cast<int64_t>(targetSec * 10000000.0);
+                    int64_t ticks =
+                        static_cast<int64_t>(targetSec * 10000000.0);
                     session.TryChangePlaybackPositionAsync(ticks).get();
                 }
             }

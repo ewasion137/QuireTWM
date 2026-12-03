@@ -110,6 +110,7 @@ class Renderer {
 
     uint32_t frame_index;
     float current_dpi;
+    int clip_depth;
 
     void release_target_resources();
     void set_brush_color(float r, float g, float b, float a);

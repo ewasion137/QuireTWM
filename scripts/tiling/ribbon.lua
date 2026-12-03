@@ -25,7 +25,67 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
         return targets, 0.0, 0.0, 0.0
     end
 
-    local is_smart = cfg.smart_gaps and (#cols == 1 and #cols[1].windows == 1) and not overview_active
+    if overview_active then
+        local n = #cols
+        local pad = 36
+        local gap = 18
+
+        if n == 1 then
+            local cw = math.floor(ww * 0.72)
+            local ch = math.floor(wh * 0.72)
+            local cx = wx + math.floor((ww - cw) * 0.5)
+            local cy = wy + math.floor((wh - ch) * 0.5)
+            local wins = cols[1].windows
+            local nw = #wins
+            local win_h = math.floor((ch - (nw - 1) * 10) / math.max(1, nw))
+            local cur_y = cy
+            for r_idx, hwnd in ipairs(wins) do
+                local h = (r_idx == nw) and (cy + ch - cur_y) or win_h
+                targets[hwnd] = {
+                    world_x = cx,
+                    y = cur_y,
+                    w = cw,
+                    h = h
+                }
+                cur_y = cur_y + h + 10
+            end
+            return targets, 0.0, 0.0, ww
+        end
+
+        local grid_cols = (n <= 3) and n or math.ceil(n / 2)
+        local grid_rows = (n <= 3) and 1 or math.ceil(n / grid_cols)
+        local cell_w = math.floor((ww - pad * 2 - (grid_cols - 1) * gap) / grid_cols)
+        local cell_h = (grid_rows == 1) and math.floor(wh * 0.65) or
+                           math.floor((wh - pad * 2 - (grid_rows - 1) * gap) / grid_rows)
+        local start_y = (grid_rows == 1) and (wy + math.floor((wh - cell_h) * 0.5)) or (wy + pad)
+
+        for c_idx, col in ipairs(cols) do
+            local gx = (c_idx - 1) % grid_cols
+            local gy = math.floor((c_idx - 1) / grid_cols)
+            local cx = wx + pad + gx * (cell_w + gap)
+            local cy = start_y + gy * (cell_h + gap)
+            local wins = col.windows
+            local nw = #wins
+            if nw > 0 then
+                local win_h = math.floor((cell_h - (nw - 1) * 8) / nw)
+                local cur_y = cy
+                for r_idx, hwnd in ipairs(wins) do
+                    local h = (r_idx == nw) and (cy + cell_h - cur_y) or win_h
+                    targets[hwnd] = {
+                        world_x = cx,
+                        y = cur_y,
+                        w = cell_w,
+                        h = h
+                    }
+                    cur_y = cur_y + h + 8
+                end
+            end
+        end
+
+        return targets, 0.0, 0.0, ww
+    end
+
+    local is_smart = cfg.smart_gaps and (#cols == 1 and #cols[1].windows == 1)
     local gaps_in = is_smart and 0 or cfg.gaps_in
     local gaps_out = is_smart and 0 or cfg.gaps_out
 
@@ -69,6 +129,7 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
 
     return targets, target_cam_x, max_cam_x, total_w
 end
+
 
 function ribbon.add_window(ws, hwnd, focused_hwnd, default_width)
     local active_col_idx = nil

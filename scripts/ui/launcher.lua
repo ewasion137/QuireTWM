@@ -141,33 +141,40 @@ function launcher.commit()
     launcher.close()
 end
 
-function launcher.on_key(vk, char)
+function launcher.on_key(vk, char, ctrl)
     if not Quire.launcher_active then
         return false
     end
 
+    if ctrl then
+        if vk == 0x56 and wm.get_clipboard_text then
+            local clip = wm.get_clipboard_text()
+            if clip and clip ~= "" then
+                query = query .. clip:gsub("[\r\n]", " ")
+                launcher.filter()
+            end
+            return true
+        elseif vk == 0x08 then
+            query = query:gsub("%s*%S+%s*$", "")
+            launcher.filter()
+            return true
+        end
+    end
+
     if vk == 0x1B then
-        launcher.close()
+        launcher.close();
         return true
     end
-
     if vk == 0x0D then
-        launcher.commit()
+        launcher.commit();
         return true
     end
-
     if vk == 0x26 then
-        launcher.navigate("up")
+        launcher.navigate("up");
         return true
     end
-
-    if vk == 0x28 then
-        launcher.navigate("down")
-        return true
-    end
-
-    if vk == 0x09 then
-        launcher.navigate("down")
+    if vk == 0x28 or vk == 0x09 then
+        launcher.navigate("down");
         return true
     end
 
@@ -176,11 +183,7 @@ function launcher.on_key(vk, char)
             local len = utf8.len(query)
             if len and len > 0 then
                 local offset = utf8.offset(query, len)
-                if offset then
-                    query = query:sub(1, offset - 1)
-                else
-                    query = query:sub(1, -2)
-                end
+                query = offset and query:sub(1, offset - 1) or query:sub(1, -2)
             else
                 query = ""
             end
@@ -189,31 +192,34 @@ function launcher.on_key(vk, char)
         return true
     end
 
-    if char and #char > 0 then
-        local b = char:byte(1)
-        if b >= 32 then
-            query = query .. char
-            launcher.filter()
-            return true
-        end
+    if char and #char > 0 and char:byte(1) >= 32 then
+        query = query .. char
+        launcher.filter()
+        return true
     end
 
     return false
 end
 
+local last_draw_time = 0.0
+
 function launcher.draw(alpha_mult)
+    local now = wm.get_time and wm.get_time() or os.clock()
+    local dt = (last_draw_time > 0.0) and math.max(0.001, math.min(now - last_draw_time, 0.05)) or 0.016
+    last_draw_time = now
+
     if not Quire.launcher_active and anim_alpha < 0.01 then
         return
     end
 
     local target_alpha = Quire.launcher_active and 1.0 or 0.0
-    anim_alpha = anim_alpha + (target_alpha - anim_alpha) * 0.30
+    anim_alpha = anim_alpha + (target_alpha - anim_alpha) * math.min(1.0, dt * 18.0)
 
     if anim_alpha < 0.01 then
         return
     end
 
-    local sw, sh = wm.get_screen_size()
+    local wx, wy, ww, wh = wm.get_work_area()
     local t = Quire.theme
     local accent = Quire.config.border_active or t.active_border_color
 
@@ -227,8 +233,8 @@ function launcher.draw(alpha_mult)
     local list_h = display_count > 0 and (display_count * (item_h + gap_y)) or 50
     local panel_h = 60 + list_h + 34
 
-    local px = math.floor((sw - panel_w) / 2)
-    local py = math.floor((sh - panel_h) / 2)
+    local px = wx + math.floor((ww - panel_w) / 2)
+    local py = wy + math.floor((wh - panel_h) / 2)
 
     if ui.draw_shadow_rounded_rect then
         ui.draw_shadow_rounded_rect(px, py, panel_w, panel_h, t.rounding + 2, 0.0, 0.0, 0.0, 0.55 * anim_alpha, 16.0,
@@ -279,7 +285,8 @@ function launcher.draw(alpha_mult)
         if anim_y == 0.0 then
             anim_y = target_pill_y
         else
-            anim_y = anim_y + (target_pill_y - anim_y) * 0.35
+            anim_y = anim_y + (target_pill_y - anim_y) * math.min(1.0, dt * 22.0)
+
         end
 
         ui.fill_rounded_rect(px + 10, anim_y, panel_w - 20, item_h, 6, accent[1], accent[2], accent[3],

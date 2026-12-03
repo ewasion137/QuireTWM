@@ -179,7 +179,8 @@ function minimap.draw(camera_x)
 
     local cam_x_clamped = math.max(0.0, camera_x)
     local vp_x = inner_x + math.floor(cam_x_clamped * scale)
-    local vp_w = math.max(24.0, math.floor(ww * scale))
+    local vp_w = math.min(math.max(24.0, math.floor(ww * scale)), (inner_x + inner_w) - vp_x)
+
     local vp_y = inner_y - 2.0
     local vp_h = inner_h + 4.0
 

@@ -39,7 +39,8 @@ static inline uint32_t pack_rgba(float r, float g, float b, float a) {
 
 Renderer::Renderer()
     : hwnd_target(nullptr), factory(nullptr), target(nullptr), brush(nullptr),
-      writeFactory(nullptr), frame_index(0), current_dpi(96.0f) {}
+      writeFactory(nullptr), frame_index(0), current_dpi(96.0f), clip_depth(0) {
+}
 
 Renderer::~Renderer() { shutdown(); }
 
@@ -103,8 +104,6 @@ bool Renderer::init(HWND hwnd) {
             reinterpret_cast<IUnknown **>(&writeFactory)))) {
         return false;
     }
-
-    UINT dpi = GetDpiForWindow(hwnd);
     current_dpi = 96.0f;
 
     RECT rc;
@@ -144,6 +143,7 @@ void Renderer::begin_draw() {
         float vy = static_cast<float>(GetSystemMetrics(SM_YVIRTUALSCREEN));
         target->SetTransform(D2D1::Matrix3x2F::Translation(-vx, -vy));
 
+        clip_depth = 0;
         target->BeginDraw();
         frame_index++;
         if ((frame_index % 300) == 0) {
@@ -155,10 +155,29 @@ void Renderer::begin_draw() {
 void Renderer::end_draw() {
     if (!target)
         return;
+    while (clip_depth > 0) {
+        target->PopAxisAlignedClip();
+        clip_depth--;
+    }
     HRESULT hr = target->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET || FAILED(hr)) {
         release_target_resources();
     }
+}
+
+void Renderer::push_clip(float x, float y, float w, float h) {
+    if (!target)
+        return;
+    target->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h),
+                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    clip_depth++;
+}
+
+void Renderer::pop_clip() {
+    if (!target || clip_depth <= 0)
+        return;
+    target->PopAxisAlignedClip();
+    clip_depth--;
 }
 
 void Renderer::clear(float r, float g, float b, float a) {
@@ -460,17 +479,4 @@ void Renderer::fill_circle(float x, float y, float radius, float r, float g,
     set_brush_color(r, g, b, a);
     D2D1_ELLIPSE el = D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius);
     target->FillEllipse(el, brush);
-}
-
-void Renderer::push_clip(float x, float y, float w, float h) {
-    if (!target)
-        return;
-    target->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h),
-                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-}
-
-void Renderer::pop_clip() {
-    if (!target)
-        return;
-    target->PopAxisAlignedClip();
 }
