@@ -68,8 +68,15 @@ Quire.config = {
     smart_borders = false,
     enable_ws_strip = true,
     monitor_workspaces = true,
-    inactive_opacity = 0.90
+    inactive_opacity = 0.90,
+    debug = false
 }
+
+local function dlog(msg)
+    if Quire.config.debug then
+        log(msg)
+    end
+end
 
 Quire.current_workspace = 1
 Quire.animating_ws = nil
@@ -309,7 +316,7 @@ local function solve_spring(curr, vel, target, stiffness, damping, mass, dt)
         local c1 = diff
         local c2 = vel + omega0 * diff
         local next_pos = target + decay * (c1 + c2 * dt)
-        local next_vel = decay * (vel - (c1 + c2 * dt) * omega0 + c2)
+        local next_vel = decay * (c2 - (c1 + c2 * dt) * omega0)
         return next_pos, next_vel
     end
 end
@@ -566,6 +573,18 @@ function Quire.retile(target_mon_id)
                 end
 
                 ms.camera_target_x = math.max(0, math.min(max_cam_x, ms.camera_target_x))
+                if Quire.config.debug then
+                    local dbg_cols = {}
+                    for ci, col in ipairs(ws.columns) do
+                        local h = col.windows[1]
+                        local t = h and targets[h]
+                        table.insert(dbg_cols, string.format("c%d(0x%X:%s x=%s w=%s)", ci, h or 0,
+                            tostring(col.width or cfg.default_column_width), tostring(t and t.world_x or "?"),
+                            tostring(t and t.w or "?")))
+                    end
+                    dlog(string.format("[RETILE] mon=%d ws=%d cam_t=%.1f max_cam=%.1f cols=[%s]", mon_id,
+                        ms.current_workspace, ms.camera_target_x, max_cam_x, table.concat(dbg_cols, ", ")))
+                end
             end
         end
     end
@@ -1098,6 +1117,7 @@ function Quire.cycle_column_preset()
         mon_id = get_cursor_monitor_id()
         ws = get_ws(nil, mon_id)
     end
+    dlog(string.format("[ACTION] cycle_column_preset focused=0x%X mon=%s", Quire.focused_window or 0, tostring(mon_id)))
     local layout = get_layout(ws)
     if layout.cycle_preset then
         layout.cycle_preset(ws, Quire.focused_window)
@@ -1186,6 +1206,10 @@ Quire.on_mouse_move = function(mx, my)
     local ms = get_mon_state(mon_id)
 
     if math.abs(ms.camera_x - ms.camera_target_x) > 1.0 then
+        return
+    end
+    if Quire.pending_focus and Quire.window_currents[Quire.pending_focus] and
+        Quire.window_currents[Quire.pending_focus].cloaked then
         return
     end
     if get_wall_time() < (ms.scroll_active_until or 0.0) then
@@ -1399,10 +1423,16 @@ function Quire.focus_direction(dir)
     end
 
     if target then
+        dlog(string.format("[ACTION] focus_direction(%s) -> 0x%X (%s) mon=%d", tostring(dir), target,
+            tostring(wm.get_window_title(target)), mon_id))
+        local tc = Quire.window_currents[target]
+        Quire.pending_focus = (tc and tc.cloaked) and target or nil
         Quire.focused_window = target
         Quire.active_monitor = mon_id
         Quire.current_workspace = get_mon_state(mon_id).current_workspace
-        wm.focus_window(target)
+        if not Quire.pending_focus then
+            wm.focus_window(target)
+        end
         Quire.retile(mon_id)
         trigger_hud(mon_id)
     end
@@ -1498,6 +1528,7 @@ function Quire.resize_column(delta)
     if not ws then
         return
     end
+    dlog(string.format("[ACTION] resize_column(%.2f) focused=0x%X mon=%d", delta, Quire.focused_window or 0, mon_id))
     local layout = get_layout(ws)
     if layout.resize_column and layout.resize_column(ws, Quire.focused_window, delta) then
         Quire.retile(mon_id)
@@ -1692,6 +1723,13 @@ Quire.dispatch_event = function(event_type, hwnd, title)
     end
 
     if event_type == 0x0003 then
+        if Quire.pending_focus and hwnd ~= Quire.pending_focus then
+            local pc = Quire.window_currents[Quire.pending_focus]
+            if pc and pc.cloaked then
+                return
+            end
+            Quire.pending_focus = nil
+        end
         if alttab and alttab.record_focus then
             alttab.record_focus(hwnd)
         end
@@ -1813,7 +1851,7 @@ Quire.on_render_overlay = function()
     for hwnd, tr in pairs(Quire.transferring_windows) do
         local progress = (now - tr.start_time) / tr.duration
         if progress >= 1.0 then
-            wm.move_window(hwnd, -20000, -20000, 0, 0)
+            wm.cloak_window(hwnd, true)
             wm.set_window_opacity(hwnd, 1.0)
             Quire.transferring_windows[hwnd] = nil
         else
@@ -1928,8 +1966,7 @@ Quire.on_render_overlay = function()
         local ws = get_ws(ms.current_workspace, mon_id)
         local cam_floor_x = math.floor(ms.camera_x)
         local cam_floor_y = math.floor(ms.camera_y)
-        local mid_x = wx + math.floor(ww * 0.5)
-        local mid_y = wy + math.floor(wh * 0.5)
+        local edge_margin = (#Quire.monitors > 1) and 24 or 0
 
         for _, col in ipairs(ws.columns) do
             for _, hwnd in ipairs(col.windows) do
@@ -1941,40 +1978,64 @@ Quire.on_render_overlay = function()
                         local screen_target_y = target.y + cam_floor_y
 
                         if not curr then
+                            local init_w = math.max(100, math.floor(target.w))
+                            local init_h = math.max(80, math.floor(target.h))
                             curr = {
                                 world_x = target.world_x,
                                 world_y = target.y,
                                 x = screen_target_x,
                                 y = screen_target_y,
-                                w = target.w,
-                                h = target.h,
+                                w = init_w,
+                                h = init_h,
+                                render_w = init_w,
+                                render_h = init_h,
                                 vx = 0,
                                 vy = 0,
                                 vw = 0,
                                 vh = 0,
-                                needs_sync = true
+                                cloaked = false,
+                                needs_sync = false
                             }
                             Quire.window_currents[hwnd] = curr
-                            wm.move_window(hwnd, curr.x, curr.y, curr.w, curr.h, false, wx, wy, ww, wh)
+
+                            local init_visible = (curr.x + init_w > wx + edge_margin) and
+                                                     (curr.x < wx + ww - edge_margin) and (curr.y + init_h > wy) and
+                                                     (curr.y < wy + wh)
+                            if not init_visible then
+                                wm.cloak_window(hwnd, true)
+                                curr.cloaked = true
+                                curr.needs_sync = true
+                            else
+                                wm.move_window(hwnd, curr.x, curr.y, init_w, init_h, false, wx, wy, ww, wh)
+                                wm.cloak_window(hwnd, false)
+                                curr.ax, curr.ay, curr.aw, curr.ah = curr.x, curr.y, init_w, init_h
+                            end
                         else
+                            if curr.is_gpu_app == nil then
+                                local cls = wm.get_class_name(hwnd) or ""
+                                curr.is_dcomp = (cls:find("Chrome_WidgetWin_", 1, true) ~= nil) or
+                                                    (cls == "ApplicationFrameWindow")
+                                curr.is_gpu_app = curr.is_dcomp or (cls:find("Qt", 1, true) ~= nil) or
+                                                      (cls == "MozillaWindowClass")
+                            end
+
                             curr.world_x, curr.vx = solve_spring(curr.world_x or target.world_x, curr.vx or 0,
                                 target.world_x, sp.stiffness, sp.damping, sp.mass, dt)
                             curr.world_y, curr.vy = solve_spring(curr.world_y or target.y, curr.vy or 0, target.y,
                                 sp.stiffness, sp.damping, sp.mass, dt)
-                            curr.w, curr.vw = solve_spring(curr.w, curr.vw, target.w, sp.stiffness, sp.damping, sp.mass,
-                                dt)
-                            curr.h, curr.vh = solve_spring(curr.h, curr.vh, target.h, sp.stiffness, sp.damping, sp.mass,
-                                dt)
 
-                            local norm_x = math.floor(curr.world_x) - cam_floor_x
-                            local norm_y = math.floor(curr.world_y) + cam_floor_y
-                            local norm_w = math.floor(curr.w)
-                            local norm_h = math.floor(curr.h)
-                            local final_x, final_y, final_w, final_h = norm_x, norm_y, norm_w, norm_h
+                            curr.w, curr.vw = target.w, 0.0
+                            curr.h, curr.vh = target.h, 0.0
+
+                            local final_x = math.floor(curr.world_x) - cam_floor_x
+                            local final_y = math.floor(curr.world_y) + cam_floor_y
+                            local final_w = math.max(100, math.floor(curr.w))
+                            local final_h = math.max(80, math.floor(curr.h))
 
                             curr.x, curr.y, curr.render_w, curr.render_h = final_x, final_y, final_w, final_h
 
-                            local is_visible_on_screen = (final_x + final_w > wx) and (final_x < wx + ww) and
+                            local is_visible_on_screen = (final_x + final_w > wx + edge_margin) and
+                                                             (final_x < wx + ww - edge_margin) and
                                                              (final_y + final_h > wy) and (final_y < wy + wh)
 
                             if not is_visible_on_screen then
@@ -1987,49 +2048,88 @@ Quire.on_render_overlay = function()
                                     curr.snap_release_delay = nil
                                 end
                                 if not curr.cloaked then
-                                    wm.move_window(hwnd, -20000, -20000, 0, 0)
+                                    dlog(string.format("[HIDE] 0x%X (%s) mon=%d fx=%d fw=%d wx=%d ww=%d", hwnd,
+                                        tostring(wm.get_window_title(hwnd)), mon_id, final_x, final_w, wx, ww))
+                                    wm.cloak_window(hwnd, true)
                                     curr.cloaked = true
-                                    curr.ax = -20000
-                                    curr.ay = -20000
+                                    curr.needs_sync = true
                                 end
                             else
-                                local use_snap = false
-                                if #Quire.monitors > 1 and wm.capture_snapshot and ui.draw_snapshot then
-                                    if curr.is_dcomp == nil then
-                                        local cls = wm.get_class_name(hwnd) or ""
-                                        curr.is_dcomp = (cls:find("Chrome_WidgetWin_", 1, true) ~= nil) or
-                                                            (cls == "ApplicationFrameWindow")
-                                    end
-                                    if curr.is_dcomp then
-                                        for other_id, om in ipairs(Quire.monitors) do
-                                            if other_id ~= mon_id then
-                                                if (final_x + final_w > om.x + 2) and (final_x < om.x + om.w - 2) and
-                                                    (final_y + final_h > om.y + 2) and (final_y < om.y + om.h - 2) then
-                                                    use_snap = true
-                                                    break
-                                                end
+                                local overlaps_other_mon = false
+                                if #Quire.monitors > 1 then
+                                    for other_id, om in ipairs(Quire.monitors) do
+                                        if other_id ~= mon_id then
+                                            if (final_x + final_w > om.x + 2) and (final_x < om.x + om.w - 2) and
+                                                (final_y + final_h > om.y + 2) and (final_y < om.y + om.h - 2) then
+                                                overlaps_other_mon = true
+                                                break
                                             end
                                         end
                                     end
                                 end
 
-                                if use_snap then
-                                    curr.snap_release_delay = nil
-                                    if not curr.using_snapshot then
-                                        if not curr.cloaked and wm.capture_snapshot(hwnd) then
-                                            curr.using_snapshot = true
-                                            curr.snap_hide_delay = 1
+                                if overlaps_other_mon then
+                                    local mostly_on_mon = (final_x >= wx - final_w * 0.45) and
+                                                              (final_x + final_w <= wx + ww + final_w * 0.45)
+
+                                    if curr.using_snapshot and (curr.snap_w ~= final_w or curr.snap_h ~= final_h) then
+                                        if wm.release_snapshot then
+                                            wm.release_snapshot(hwnd)
                                         end
-                                    elseif curr.snap_hide_delay then
-                                        if curr.snap_hide_delay > 0 then
-                                            curr.snap_hide_delay = curr.snap_hide_delay - 1
-                                        else
-                                            curr.snap_hide_delay = nil
+                                        curr.using_snapshot = false
+                                        curr.snap_hide_delay = nil
+                                    end
+
+                                    if wm.capture_snapshot and ui.draw_snapshot then
+                                        curr.snap_release_delay = nil
+                                        if not curr.using_snapshot then
+                                            if curr.cloaked then
+                                                if mostly_on_mon then
+                                                    wm.cloak_window(hwnd, false)
+                                                    wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx,
+                                                        wy, ww, wh)
+                                                    curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w,
+                                                        final_h
+                                                    curr.cloaked = false
+                                                    curr.needs_sync = true
+                                                end
+                                            elseif wm.capture_snapshot(hwnd) then
+                                                curr.using_snapshot = true
+                                                curr.snap_hide_delay = 1
+                                                curr.snap_w = final_w
+                                                curr.snap_h = final_h
+                                            end
+                                        elseif curr.snap_hide_delay then
+                                            if curr.snap_hide_delay > 0 then
+                                                curr.snap_hide_delay = curr.snap_hide_delay - 1
+                                            else
+                                                curr.snap_hide_delay = nil
+                                                if not curr.cloaked then
+                                                    wm.cloak_window(hwnd, true)
+                                                    curr.cloaked = true
+                                                    curr.needs_sync = true
+                                                end
+                                            end
+                                        end
+                                    else
+                                        if not mostly_on_mon then
                                             if not curr.cloaked then
-                                                wm.move_window(hwnd, -20000, -20000, 0, 0)
+                                                wm.cloak_window(hwnd, true)
                                                 curr.cloaked = true
-                                                curr.ax = -20000
-                                                curr.ay = -20000
+                                                curr.needs_sync = true
+                                            end
+                                        else
+                                            local changed = (curr.ax ~= final_x or curr.ay ~= final_y or curr.aw ~=
+                                                                final_w or curr.ah ~= final_h)
+                                            if changed or curr.needs_sync or curr.cloaked then
+                                                wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx, wy,
+                                                    ww, wh)
+                                                curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
+                                                curr.needs_sync = false
+                                                if curr.cloaked then
+                                                    wm.cloak_window(hwnd, false)
+                                                    curr.cloaked = false
+                                                end
                                             end
                                         end
                                     end
@@ -2037,7 +2137,9 @@ Quire.on_render_overlay = function()
                                     curr.snap_hide_delay = nil
                                     if curr.using_snapshot then
                                         if curr.cloaked then
-                                            wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx, wy, ww, wh)
+                                            wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx, wy, ww,
+                                                wh)
+                                            wm.cloak_window(hwnd, false)
                                             curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
                                             curr.cloaked = false
                                             curr.needs_sync = false
@@ -2052,17 +2154,24 @@ Quire.on_render_overlay = function()
                                             curr.snap_release_delay = nil
                                         end
                                     end
-                                    if curr.cloaked then
-                                        wm.cloak_window(hwnd, false)
-                                        curr.cloaked = false
-                                        curr.needs_sync = true
-                                    end
+
                                     local changed = (curr.ax ~= final_x or curr.ay ~= final_y or curr.aw ~= final_w or
                                                         curr.ah ~= final_h)
-                                    if changed or curr.needs_sync then
+                                    if changed or curr.needs_sync or curr.cloaked then
+                                        local was_cloaked = curr.cloaked
+                                        if was_cloaked then
+                                            dlog(string.format("[SHOW] 0x%X (%s) mon=%d fx=%d fw=%d", hwnd,
+                                                tostring(wm.get_window_title(hwnd)), mon_id, final_x, final_w))
+                                            wm.cloak_window(hwnd, false)
+                                            curr.cloaked = false
+                                        end
                                         wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx, wy, ww, wh)
                                         curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
-                                        curr.needs_sync = false
+                                        curr.needs_sync = was_cloaked and true or false
+                                        if was_cloaked and (hwnd == Quire.focused_window or hwnd == Quire.pending_focus) then
+                                            Quire.pending_focus = nil
+                                            wm.focus_window(hwnd)
+                                        end
                                     end
                                 end
                             end
@@ -2102,7 +2211,8 @@ Quire.on_render_overlay = function()
                 for _, hwnd in ipairs(col.windows) do
                     if not Quire.closing_windows[hwnd] and not Quire.transferring_windows[hwnd] then
                         local curr = Quire.window_currents[hwnd]
-                        if curr and (curr.x + curr.w > wx) and (curr.x < wx + ww) then
+                        if curr and (not curr.cloaked or curr.using_snapshot) and (curr.x + curr.w > wx) and
+                            (curr.x < wx + ww) then
                             local is_active = (hwnd == Quire.focused_window) and (fg == hwnd)
                             local bx, by = curr.x, curr.y
                             local bw, bh = curr.render_w or curr.w, curr.render_h or curr.h
@@ -2222,7 +2332,6 @@ local function recheck_tiled_windows()
         end
     end
 end
-
 
 Quire.reload_config = function()
     local config_path = wm.get_config_path()
@@ -2381,8 +2490,8 @@ Quire.on_ipc_request = function(req)
             for ws_id, ws in pairs(ms.workspaces) do
                 for c_i, col in ipairs(ws.columns) do
                     for r_i, hwnd in ipairs(col.windows) do
-                        table.insert(out, string.format("Mon:%d WS:%d Col:%d Row:%d [0x%X] %s",
-                            mon_id, ws_id, c_i, r_i, hwnd, wm.get_window_title(hwnd)))
+                        table.insert(out, string.format("Mon:%d WS:%d Col:%d Row:%d [0x%X] %s", mon_id, ws_id, c_i, r_i,
+                            hwnd, wm.get_window_title(hwnd)))
                     end
                 end
             end

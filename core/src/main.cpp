@@ -1270,7 +1270,7 @@ int main() {
 
             if (x < -10000.0) {
                 SetWindowPos(handle, HWND_NOTOPMOST, -20000, -20000, 0, 0,
-                             SWP_NOSIZE | SWP_NOACTIVATE);
+                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                 return;
             }
 
@@ -1284,13 +1284,23 @@ int main() {
 
             RECT frameRect = {0};
             int lm = 0, tm = 0, rm = 0, bm = 0;
-            if (SUCCEEDED(DwmGetWindowAttribute(handle,
+            if (IsWindowVisible(handle) && windowRect.left > -10000 &&
+                SUCCEEDED(DwmGetWindowAttribute(handle,
                                                 DWMWA_EXTENDED_FRAME_BOUNDS,
-                                                &frameRect, sizeof(RECT)))) {
-                lm = frameRect.left - windowRect.left;
-                tm = frameRect.top - windowRect.top;
-                rm = windowRect.right - frameRect.right;
-                bm = windowRect.bottom - frameRect.bottom;
+                                                &frameRect, sizeof(RECT))) &&
+                frameRect.right > frameRect.left &&
+                frameRect.bottom > frameRect.top) {
+                int clm = frameRect.left - windowRect.left;
+                int ctm = frameRect.top - windowRect.top;
+                int crm = windowRect.right - frameRect.right;
+                int cbm = windowRect.bottom - frameRect.bottom;
+                if (clm >= 0 && clm < 64 && ctm >= 0 && ctm < 64 &&
+                    crm >= 0 && crm < 64 && cbm >= 0 && cbm < 64) {
+                    lm = clm;
+                    tm = ctm;
+                    rm = crm;
+                    bm = cbm;
+                }
             }
 
             int cur_x = windowRect.left + lm;
