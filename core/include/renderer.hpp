@@ -56,6 +56,10 @@ class Renderer {
     void push_clip(float x, float y, float w, float h);
     void pop_clip();
 
+    bool capture_window_snapshot(HWND hwnd);
+    bool draw_window_snapshot(HWND hwnd, float x, float y, float w, float h);
+    void release_window_snapshot(HWND hwnd);
+
   private:
     struct GradientKey {
         uint32_t c1;
@@ -96,6 +100,16 @@ class Renderer {
         uint32_t last_frame;
     };
 
+    struct WindowSnapshot {
+        ID2D1Bitmap *bmp = nullptr;
+        float w = 0.0f;
+        float h = 0.0f;
+        float lm = 0.0f;
+        float tm = 0.0f;
+        float rm = 0.0f;
+        float bm = 0.0f;
+    };
+
     HWND hwnd_target;
     ID2D1Factory *factory;
     ID2D1HwndRenderTarget *target;
@@ -107,6 +121,7 @@ class Renderer {
         gradient_cache;
     std::unordered_map<TextLayoutKey, CachedLayout, TextLayoutKeyHash>
         layout_cache;
+    std::unordered_map<HWND, WindowSnapshot> snapshot_cache;
 
     uint32_t frame_index;
     float current_dpi;

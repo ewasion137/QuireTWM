@@ -59,6 +59,8 @@ int g_target_fps = 100;
 
 static std::unordered_set<HWND> g_managed_hwnds;
 static std::mutex g_managed_mutex;
+static std::unordered_map<HWND, RECT> g_clipped_rects;
+static std::mutex g_clipped_mutex;
 
 Renderer *g_current_renderer = nullptr;
 
@@ -115,6 +117,9 @@ static void UntrackManagedWindow(HWND hwnd) {
     {
         std::lock_guard<std::mutex> lock(g_clipped_mutex);
         g_clipped_rects.erase(hwnd);
+    }
+    if (g_current_renderer) {
+        g_current_renderer->release_window_snapshot(hwnd);
     }
 }
 
@@ -291,6 +296,13 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE);
         g_renderer.init(hwnd);
+        if (g_lua) {
+            std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+            sol::protected_function fn =
+                (*g_lua)["Quire"]["on_monitors_changed"];
+            if (fn.valid())
+                fn();
+        }
         return 0;
     }
     case WM_DPICHANGED: {
@@ -318,9 +330,6 @@ struct FloatDragState {
     RECT start_rect{0, 0, 0, 0};
 };
 static FloatDragState g_drag;
-
-static std::unordered_map<HWND, RECT> g_clipped_rects;
-static std::mutex g_clipped_mutex;
 
 static void ClearWindowClip(HWND handle) {
     if (!IsWindow(handle)) {
@@ -819,9 +828,7 @@ void RestoreAllWindows() {
         int cur_h = rc.bottom - rc.top;
 
         bool is_offscreen =
-            (rc.left < wa.left - 50 || rc.top < wa.top - 50 ||
-             rc.left >= wa.right || rc.top >= wa.bottom ||
-             rc.right <= wa.left + 50 || rc.bottom <= wa.top + 50 ||
+            (MonitorFromRect(&rc, MONITOR_DEFAULTTONULL) == NULL ||
              cur_w < 150 || cur_h < 100);
 
         if (is_offscreen) {
@@ -1177,9 +1184,81 @@ int main() {
             UntrackManagedWindow(reinterpret_cast<HWND>(hwnd));
         });
 
+        wm.set_function("get_cursor_pos", []() {
+            POINT pt = {0, 0};
+            GetCursorPos(&pt);
+            return std::make_pair(static_cast<int>(pt.x), static_cast<int>(pt.y));
+        });
+
+        wm.set_function("get_monitors", [&lua]() {
+            struct MonInfo {
+                RECT mon;
+                RECT work;
+                bool is_primary;
+            };
+            std::vector<MonInfo> list;
+            EnumDisplayMonitors(
+                NULL, NULL,
+                [](HMONITOR hMon, HDC, LPRECT, LPARAM lp) -> BOOL {
+                    auto *vec = reinterpret_cast<std::vector<MonInfo> *>(lp);
+                    MONITORINFO mi = {sizeof(MONITORINFO)};
+                    if (GetMonitorInfoA(hMon, &mi)) {
+                        RECT wk = mi.rcWork;
+                        bool primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                        if (primary) {
+                            APPBARDATA abd = {sizeof(APPBARDATA)};
+                            UINT state = static_cast<UINT>(
+                                SHAppBarMessage(ABM_GETSTATE, &abd));
+                            if (state & ABS_AUTOHIDE) {
+                                HWND hTaskbar = FindWindowA("Shell_TrayWnd", NULL);
+                                if (hTaskbar) {
+                                    RECT rcBar;
+                                    GetWindowRect(hTaskbar, &rcBar);
+                                    if (rcBar.top >= mi.rcMonitor.bottom - 100) {
+                                        wk.bottom = mi.rcMonitor.bottom - 2;
+                                    }
+                                }
+                            }
+                        }
+                        vec->push_back({mi.rcMonitor, wk, primary});
+                    }
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&list));
+
+            std::sort(list.begin(), list.end(),
+                      [](const MonInfo &a, const MonInfo &b) {
+                          if (a.mon.left != b.mon.left)
+                              return a.mon.left < b.mon.left;
+                          return a.mon.top < b.mon.top;
+                      });
+
+            sol::table out = lua.create_table();
+            for (size_t i = 0; i < list.size(); ++i) {
+                sol::table m = lua.create_table();
+                const auto &it = list[i];
+                m["id"] = static_cast<int>(i + 1);
+                m["x"] = static_cast<int>(it.mon.left);
+                m["y"] = static_cast<int>(it.mon.top);
+                m["w"] = static_cast<int>(it.mon.right - it.mon.left);
+                m["h"] = static_cast<int>(it.mon.bottom - it.mon.top);
+                m["wx"] = static_cast<int>(it.work.left);
+                m["wy"] = static_cast<int>(it.work.top);
+                m["ww"] = static_cast<int>(it.work.right - it.work.left);
+                m["wh"] = static_cast<int>(it.work.bottom - it.work.top);
+                m["is_primary"] = it.is_primary;
+                out[i + 1] = m;
+            }
+            return out;
+        });
+
         wm.set_function("move_window", [](size_t hwnd, double x, double y,
                                           double w, double h,
-                                          sol::optional<bool> opt_floating) {
+                                          sol::optional<bool> opt_floating,
+                                          sol::optional<double> opt_cx,
+                                          sol::optional<double> opt_cy,
+                                          sol::optional<double> opt_cw,
+                                          sol::optional<double> opt_ch) {
             HWND handle = reinterpret_cast<HWND>(hwnd);
             if (!IsWindow(handle))
                 return;
@@ -1224,7 +1303,8 @@ int main() {
             int final_w = static_cast<int>(w) + lm + rm;
             int final_h = static_cast<int>(h) + tm + bm;
 
-            UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_DEFERERASE;
+            UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_DEFERERASE |
+                         SWP_ASYNCWINDOWPOS;
             bool same_zorder = (wants_topmost == is_currently_topmost);
             if (same_zorder)
                 flags |= SWP_NOZORDER;
@@ -1239,11 +1319,67 @@ int main() {
             if (same_pos)
                 flags |= SWP_NOMOVE;
 
-            if (same_zorder && same_size && same_pos)
-                return;
+            bool returning_from_offscreen = (windowRect.left < -10000);
+            if (returning_from_offscreen) {
+                flags |= SWP_FRAMECHANGED;
+            }
 
-            SetWindowPos(handle, insertAfter, final_x, final_y, final_w,
-                         final_h, flags);
+            if (!same_zorder || !same_size || !same_pos) {
+                SetWindowPos(handle, insertAfter, final_x, final_y, final_w,
+                             final_h, flags);
+                if (returning_from_offscreen) {
+                    RedrawWindow(handle, NULL, NULL,
+                                 RDW_INVALIDATE | RDW_ALLCHILDREN);
+                }
+            }
+
+            if (!wants_topmost && opt_cx.has_value() && opt_cy.has_value() &&
+                opt_cw.has_value() && opt_ch.has_value()) {
+                double cx = opt_cx.value();
+                double cy = opt_cy.value();
+                double cr_w = cx + opt_cw.value();
+                double cb_h = cy + opt_ch.value();
+                bool straddling =
+                    (x < cx - 1.0 || y < cy - 1.0 || (x + w) > cr_w + 1.0 ||
+                     (y + h) > cb_h + 1.0);
+                if (straddling) {
+                    int cl = (std::max)(0, static_cast<int>(cx) - final_x);
+                    int ct = (std::max)(0, static_cast<int>(cy) - final_y);
+                    int cr =
+                        (std::min)(final_w, static_cast<int>(cr_w) - final_x);
+                    int cb =
+                        (std::min)(final_h, static_cast<int>(cb_h) - final_y);
+                    if (cr > cl && cb > ct) {
+                        RECT rgn_box;
+                        if (GetWindowRgnBox(handle, &rgn_box) == ERROR) {
+                            DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
+                            DwmSetWindowAttribute(
+                                handle, DWMWA_NCRENDERING_POLICY, &policy,
+                                sizeof(policy));
+                        }
+                        HRGN rgn = CreateRectRgn(cl, ct, cr, cb);
+                        if (!SetWindowRgn(handle, rgn, TRUE)) {
+                            DeleteObject(rgn);
+                        }
+                    }
+                } else {
+                    RECT rgn_box;
+                    if (GetWindowRgnBox(handle, &rgn_box) != ERROR) {
+                        SetWindowRgn(handle, NULL, TRUE);
+                        DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
+                        DwmSetWindowAttribute(handle, DWMWA_NCRENDERING_POLICY,
+                                              &policy, sizeof(policy));
+                    }
+                }
+            } else {
+                RECT rgn_box;
+                if (GetWindowRgnBox(handle, &rgn_box) != ERROR) {
+                    SetWindowRgn(handle, NULL, TRUE);
+                    DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
+                    DwmSetWindowAttribute(handle, DWMWA_NCRENDERING_POLICY,
+                                          &policy, sizeof(policy));
+                }
+            }
         });
 
         wm.set_function("move_to_monitor", [](size_t hwnd_val, int dir) {
@@ -1380,6 +1516,19 @@ int main() {
             if (!IsWindow(handle))
                 return;
             ShowWindowAsync(handle, cloak ? SW_HIDE : SW_SHOWNA);
+        });
+
+        wm.set_function("capture_snapshot", [](size_t hwnd) {
+            if (g_current_renderer)
+                return g_current_renderer->capture_window_snapshot(
+                    reinterpret_cast<HWND>(hwnd));
+            return false;
+        });
+
+        wm.set_function("release_snapshot", [](size_t hwnd) {
+            if (g_current_renderer)
+                g_current_renderer->release_window_snapshot(
+                    reinterpret_cast<HWND>(hwnd));
         });
 
         wm.set_function("clip_window_to_rect",
@@ -1535,6 +1684,13 @@ int main() {
         ui.set_function("pop_clip", []() {
             if (g_current_renderer)
                 g_current_renderer->pop_clip();
+        });
+        ui.set_function("draw_snapshot", [](size_t hwnd, float x, float y,
+                                            float w, float h) {
+            if (g_current_renderer)
+                return g_current_renderer->draw_window_snapshot(
+                    reinterpret_cast<HWND>(hwnd), x, y, w, h);
+            return false;
         });
 
         WNDCLASSEXA wc = {sizeof(WNDCLASSEXA),

@@ -903,7 +903,7 @@ function isle.draw(opt_now)
     local tab_y = iy + 12
     local tabs = {"media", "timer", "notes", "system"}
     local tab_w = (iw - 28) / #tabs
-    local pill_x = ix + (state.tab_pill_offset or 16.0)
+    local pill_x = ix + state.tab_pill_offset
 
     ui.fill_rounded_rect(pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.22)
     ui.draw_rounded_rect(pill_x, tab_y, tab_w - 4, 24, 6, accent[1], accent[2], accent[3], 0.60, 1.0)

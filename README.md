@@ -23,6 +23,7 @@ https://github.com/user-attachments/assets/00785434-d0ec-4fad-85f7-1e6bf287b8f2
 * **Vertical Workspaces**: Workspaces stack on the Y-axis. Switching slides the viewport vertically without window teleport glitches.
 * **Spring Dynamics**: Configurable mass, stiffness and damping drive every movement.
 * **Direct2D Hardware Overlay**: Draws rounded active borders, HUD status and Alt-Tab cards at display refresh rate.
+* **Multi-Monitor Support**: Per-monitor workspaces, cross-monitor window movement and clean boundary clipping.
 * **Zero Window Bleed**: Safely parks inactive workspace clients to avoid coordinate corruption.
 * **Lua 5.4 Scripting**: Expressive configuration and keybindings via Sol2.
 * **Built-in Alt-Tab & Launcher**: Fast overlay switcher and app menu out of the box.
@@ -76,6 +77,8 @@ You can setup it manually or use [our site](https://ewasion137.github.io/Quire) 
 | `Alt + D` | Cycle width preset (100% / 66% / 50%) |
 | `Alt + V` | Toggle floating state |
 | `Alt + F` | Toggle fullscreen view |
+| `Alt + O` | Toggle overview mode |
+| `Alt + Ctrl + H / L` | Move focused window to another monitor |
 | `Alt + Q` | Close focused window |
 | `Alt + Space` | Toggle launcher |
 | `Alt + 1..9` | Switch to workspace |
@@ -95,7 +98,7 @@ Send raw commands directly through the named pipe `\\.\pipe\quire`:
 .\quirectl.ps1 clients
 ```
 
-Supported commands: `focus <dir>`, `move <dir>`, `preset`, `workspace <id>`, `movetoworkspace <id>`, `togglefloating`, `fullscreen`, `reload`, `close` and `clients`.
+Supported commands: `focus <dir>`, `move <dir>`, `preset`, `workspace <id>`, `movetoworkspace <id>`, `movetomonitor <dir>`, `overview`, `togglefloating`, `fullscreen`, `reload`, `close` and `clients`.
 
 <h1 align="center">Visit our site.</h1>
 <h3 align="center">https://ewasion137.github.io/Quire</h3>

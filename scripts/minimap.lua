@@ -74,25 +74,31 @@ function minimap.on_mouse_down(mx, my)
     return false
 end
 
-function minimap.draw(camera_x)
+function minimap.draw(camera_x, mon, mon_state)
     if state.alpha < 0.01 then
         return
     end
 
-    local ws = Quire.workspaces[Quire.current_workspace]
+    local ws_id = (mon_state and mon_state.current_workspace) or Quire.current_workspace
+    local ws = (mon_state and mon_state.workspaces[ws_id]) or Quire.workspaces[ws_id]
     if not ws or not ws.columns or #ws.columns == 0 then
         return
     end
 
     local sw, sh = wm.get_screen_size()
-    local wx, wy, ww, wh = wm.get_work_area()
+    local wx, wy, ww, wh
+    if mon then
+        wx, wy, ww, wh = mon.wx, mon.wy, mon.ww, mon.wh
+    else
+        wx, wy, ww, wh = wm.get_work_area()
+    end
     local t = Quire.theme
     local cfg = Quire.config
     local accent = cfg.border_active or t.active_border_color
     local a = state.alpha
 
     local num_cols = #ws.columns
-    local panel_w = math.max(260.0, math.min(sw * 0.55, 110.0 + num_cols * 65.0))
+    local panel_w = math.max(260.0, math.min(ww * 0.55, 110.0 + num_cols * 65.0))
     local panel_h = state.h
     local panel_x = wx + math.floor((ww - panel_w) * 0.5)
     local panel_y = wy + wh - panel_h - 18.0
@@ -108,7 +114,7 @@ function minimap.draw(camera_x)
     ui.fill_rounded_rect(panel_x, panel_y, panel_w, panel_h, 14.0, 0.04, 0.05, 0.07, 0.94 * a)
     ui.draw_rounded_rect(panel_x, panel_y, panel_w, panel_h, 14.0, 0.20, 0.22, 0.28, 0.45 * a, 1.0)
 
-    local header_text = string.format("WS %d  |  %d COLUMNS", Quire.current_workspace, num_cols)
+    local header_text = string.format("WS %d  |  %d COLUMNS", ws_id, num_cols)
     ui.draw_text(header_text, panel_x + 16, panel_y + 8, 9, 0.60, 0.64, 0.72, 0.9 * a, t.font_family)
 
     local cur_ratio_str = "100%"

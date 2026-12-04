@@ -1,6 +1,7 @@
 #include "../include/renderer.hpp"
 #include <algorithm>
 #include <cmath>
+#include <dwmapi.h>
 
 static void utf8_to_wide(const std::string &src, std::wstring &dst) {
     if (src.empty()) {
@@ -45,6 +46,12 @@ Renderer::Renderer()
 Renderer::~Renderer() { shutdown(); }
 
 void Renderer::release_target_resources() {
+    for (auto &[_, snap] : snapshot_cache) {
+        if (snap.bmp)
+            snap.bmp->Release();
+    }
+    snapshot_cache.clear();
+
     for (auto &[_, b] : gradient_cache) {
         if (b)
             b->Release();
@@ -479,4 +486,132 @@ void Renderer::fill_circle(float x, float y, float radius, float r, float g,
     set_brush_color(r, g, b, a);
     D2D1_ELLIPSE el = D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius);
     target->FillEllipse(el, brush);
+}
+
+void Renderer::release_window_snapshot(HWND hwnd) {
+    auto it = snapshot_cache.find(hwnd);
+    if (it != snapshot_cache.end()) {
+        if (it->second.bmp) {
+            it->second.bmp->Release();
+        }
+        snapshot_cache.erase(it);
+    }
+}
+
+bool Renderer::capture_window_snapshot(HWND hwnd) {
+    if (!target || !IsWindow(hwnd))
+        return false;
+
+    release_window_snapshot(hwnd);
+
+    RECT rc = {0};
+    if (!GetWindowRect(hwnd, &rc))
+        return false;
+
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0)
+        return false;
+
+    float lm = 0.0f, tm = 0.0f, rm = 0.0f, bm = 0.0f;
+    RECT frameRect = {0};
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS,
+                                        &frameRect, sizeof(RECT)))) {
+        lm = static_cast<float>((std::max)(0L, frameRect.left - rc.left));
+        tm = static_cast<float>((std::max)(0L, frameRect.top - rc.top));
+        rm = static_cast<float>((std::max)(0L, rc.right - frameRect.right));
+        bm = static_cast<float>((std::max)(0L, rc.bottom - frameRect.bottom));
+    }
+
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = nullptr;
+    HDC screenDC = GetDC(NULL);
+    HDC memDC = CreateCompatibleDC(screenDC);
+    HBITMAP hBmp =
+        CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!hBmp || !bits) {
+        if (hBmp)
+            DeleteObject(hBmp);
+        DeleteDC(memDC);
+        ReleaseDC(NULL, screenDC);
+        return false;
+    }
+
+    HGDIOBJ oldObj = SelectObject(memDC, hBmp);
+    BOOL ok = PrintWindow(hwnd, memDC, 0x00000002);
+    if (!ok) {
+        ok = PrintWindow(hwnd, memDC, 0);
+    }
+    SelectObject(memDC, oldObj);
+
+    ID2D1Bitmap *d2dBmp = nullptr;
+    if (ok) {
+        const uint8_t *px = static_cast<const uint8_t *>(bits);
+        size_t total_px = static_cast<size_t>(w) * static_cast<size_t>(h);
+        size_t step = (std::max)(static_cast<size_t>(1), total_px / 64);
+        bool has_content = false;
+        for (size_t i = 0; i < total_px; i += step) {
+            size_t off = i * 4;
+            if (px[off] != 0 || px[off + 1] != 0 || px[off + 2] != 0) {
+                has_content = true;
+                break;
+            }
+        }
+        if (has_content) {
+            D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                  D2D1_ALPHA_MODE_IGNORE));
+            target->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(w),
+                                             static_cast<UINT32>(h)),
+                                 bits, static_cast<UINT32>(w * 4), &props,
+                                 &d2dBmp);
+        }
+    }
+
+    DeleteObject(hBmp);
+    DeleteDC(memDC);
+    ReleaseDC(NULL, screenDC);
+
+    if (!d2dBmp)
+        return false;
+
+    WindowSnapshot snap;
+    snap.bmp = d2dBmp;
+    snap.w = static_cast<float>(w);
+    snap.h = static_cast<float>(h);
+    snap.lm = lm;
+    snap.tm = tm;
+    snap.rm = rm;
+    snap.bm = bm;
+    snapshot_cache[hwnd] = snap;
+    return true;
+}
+
+bool Renderer::draw_window_snapshot(HWND hwnd, float x, float y, float w,
+                                    float h) {
+    if (!target || w <= 0.0f || h <= 0.0f)
+        return false;
+
+    auto it = snapshot_cache.find(hwnd);
+    if (it == snapshot_cache.end() || !it->second.bmp)
+        return false;
+
+    const WindowSnapshot &snap = it->second;
+    float src_r = snap.w - snap.rm;
+    float src_b = snap.h - snap.bm;
+    if (src_r <= snap.lm || src_b <= snap.tm)
+        return false;
+
+    D2D1_RECT_F dstRect = D2D1::RectF(x, y, x + w, y + h);
+    D2D1_RECT_F srcRect = D2D1::RectF(snap.lm, snap.tm, src_r, src_b);
+    target->DrawBitmap(snap.bmp, dstRect, 1.0f,
+                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
+    return true;
 }

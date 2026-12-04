@@ -59,6 +59,12 @@ Quire.config.focus_follows_mouse = false
 -- Opacity for unfocused windows (0.2 to 1.0)
 Quire.config.inactive_opacity = 0.90
 
+-- Optional opacity override for windows on inactive monitors (0.2 to 1.0, nil uses per-monitor focus)
+Quire.config.secondary_opacity = nil
+
+-- Multi-monitor workspace mode: true (independent), false (synced), "falsebfw" (independent workspaces with cross-monitor focus)
+Quire.config.monitor_workspaces = true
+
 -- Remove gaps when only one window is open on a workspace
 Quire.config.smart_gaps = true
 
@@ -264,6 +270,8 @@ QuireTWM listens on the named pipe `\\.\pipe\quire`. External scripts and status
 | `move left` / `right` | Move the active column. |
 | `workspace <num>` | Switch to a workspace. |
 | `movetoworkspace <num>` | Move the active window to a workspace. |
+| `movetomonitor left` / `right` | Move the active window to another monitor. |
+| `overview` | Toggle overview mode. |
 | `togglefloating` | Toggle floating on the active window. |
 | `fullscreen` | Toggle fullscreen on the active window. |
 | `preset` | Cycle column width preset. |
