@@ -1227,15 +1227,20 @@ Quire.on_mouse_move = function(mx, my)
         end
     end
 
+    local hover_hwnd = wm.get_window_at_cursor and wm.get_window_at_cursor() or nil
+
     for hwnd, _ in pairs(Quire.floating_windows) do
-        if wm.is_window(hwnd) then
-            local rx, ry, rw, rh = wm.get_window_rect(hwnd)
-            if mx >= rx and mx <= (rx + rw) and my >= ry and my <= (ry + rh) then
-                if hwnd ~= Quire.focused_window then
-                    Quire.focused_window = hwnd
-                    wm.focus_window(hwnd)
+        if wm.is_window(hwnd) and wm.is_window_visible(hwnd) and
+            (not wm.is_minimized or not wm.is_minimized(hwnd)) then
+            if not hover_hwnd or hover_hwnd == 0 or hover_hwnd == hwnd then
+                local rx, ry, rw, rh = wm.get_window_rect(hwnd)
+                if mx >= rx and mx <= (rx + rw) and my >= ry and my <= (ry + rh) then
+                    if hwnd ~= Quire.focused_window then
+                        Quire.focused_window = hwnd
+                        wm.focus_window(hwnd)
+                    end
+                    return
                 end
-                return
             end
         end
     end
@@ -1249,7 +1254,14 @@ Quire.on_mouse_move = function(mx, my)
                     Quire.focused_window = hwnd
                     Quire.active_monitor = mon_id
                     Quire.current_workspace = ms.current_workspace
-                    wm.focus_window(hwnd)
+                    if curr.cloaked or curr.using_snapshot then
+                        Quire.pending_focus = hwnd
+                        Quire.retile(mon_id)
+                        trigger_hud(mon_id)
+                    else
+                        Quire.pending_focus = nil
+                        wm.focus_window(hwnd)
+                    end
                 end
                 return
             end
@@ -2056,7 +2068,7 @@ Quire.on_render_overlay = function()
                                 end
                             else
                                 local overlaps_other_mon = false
-                                if #Quire.monitors > 1 then
+                                if #Quire.monitors > 1 and curr.is_dcomp and hwnd ~= Quire.focused_window then
                                     for other_id, om in ipairs(Quire.monitors) do
                                         if other_id ~= mon_id then
                                             if (final_x + final_w > om.x + 2) and (final_x < om.x + om.w - 2) and
@@ -2137,13 +2149,17 @@ Quire.on_render_overlay = function()
                                     curr.snap_hide_delay = nil
                                     if curr.using_snapshot then
                                         if curr.cloaked then
+                                            wm.cloak_window(hwnd, false)
                                             wm.move_window(hwnd, final_x, final_y, final_w, final_h, false, wx, wy, ww,
                                                 wh)
-                                            wm.cloak_window(hwnd, false)
                                             curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
                                             curr.cloaked = false
-                                            curr.needs_sync = false
-                                            curr.snap_release_delay = 2
+                                            curr.needs_sync = true
+                                            curr.snap_release_delay = 12
+                                            if hwnd == Quire.focused_window or hwnd == Quire.pending_focus then
+                                                Quire.pending_focus = nil
+                                                wm.focus_window(hwnd)
+                                            end
                                         elseif curr.snap_release_delay and curr.snap_release_delay > 0 then
                                             curr.snap_release_delay = curr.snap_release_delay - 1
                                         else

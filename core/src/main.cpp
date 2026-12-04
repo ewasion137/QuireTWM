@@ -606,6 +606,16 @@ bool IsGameFullscreenActive() {
     if (pid == GetCurrentProcessId())
         return false;
 
+    char cls[64] = {0};
+    if (GetClassNameA(fg, cls, sizeof(cls)) > 0) {
+        if (strcmp(cls, "Progman") == 0 || strcmp(cls, "WorkerW") == 0 ||
+            strcmp(cls, "Shell_TrayWnd") == 0 ||
+            strcmp(cls, "Shell_SecondaryTrayWnd") == 0 ||
+            strcmp(cls, "NotifyIconOverflowWindow") == 0) {
+            return false;
+        }
+    }
+
     HMONITOR primaryMon =
         MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     HMONITOR fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
@@ -625,10 +635,10 @@ bool IsGameFullscreenActive() {
             rc.bottom >= mr.bottom) {
             if (g_lua) {
                 std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-                sol::protected_function is_tiled =
-                    (*g_lua)["Quire"]["is_tiled"];
-                if (is_tiled.valid()) {
-                    auto res = is_tiled(reinterpret_cast<size_t>(fg));
+                sol::protected_function is_managed =
+                    (*g_lua)["Quire"]["is_managed"];
+                if (is_managed.valid()) {
+                    auto res = is_managed(reinterpret_cast<size_t>(fg));
                     if (res.valid() && res.get<bool>())
                         return false;
                 }
@@ -1188,6 +1198,17 @@ int main() {
             POINT pt = {0, 0};
             GetCursorPos(&pt);
             return std::make_pair(static_cast<int>(pt.x), static_cast<int>(pt.y));
+        });
+
+        wm.set_function("get_window_at_cursor", []() -> size_t {
+            POINT pt;
+            if (!GetCursorPos(&pt))
+                return 0;
+            HWND w = WindowFromPoint(pt);
+            if (!w)
+                return 0;
+            HWND root = GetAncestor(w, GA_ROOT);
+            return reinterpret_cast<size_t>(root ? root : w);
         });
 
         wm.set_function("get_monitors", [&lua]() {
