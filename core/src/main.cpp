@@ -59,14 +59,18 @@ int g_target_fps = 100;
 
 static std::unordered_set<HWND> g_managed_hwnds;
 static std::mutex g_managed_mutex;
-static std::unordered_map<HWND, RECT> g_clipped_rects;
-static std::mutex g_clipped_mutex;
 
 Renderer *g_current_renderer = nullptr;
 
 static HHOOK g_mouse_hook = nullptr;
 static HHOOK g_input_hook = nullptr;
+static HHOOK g_quire_cwp_hook = nullptr;
+static HMODULE g_quire_hook_dll = nullptr;
+static UINT g_msg_cloak = 0;
 static bool g_input_capture = false;
+
+static uint64_t g_perf_move_calls = 0;
+static uint64_t g_perf_move_us = 0;
 
 struct AppMenuItem {
     std::string name;
@@ -110,27 +114,33 @@ static void TrackManagedWindow(HWND hwnd) {
 }
 
 static void UntrackManagedWindow(HWND hwnd) {
-    {
-        std::lock_guard<std::mutex> lock(g_managed_mutex);
-        g_managed_hwnds.erase(hwnd);
-    }
-    {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        g_clipped_rects.erase(hwnd);
-    }
-    if (g_current_renderer) {
-        g_current_renderer->release_window_snapshot(hwnd);
-    }
+    std::lock_guard<std::mutex> lock(g_managed_mutex);
+    g_managed_hwnds.erase(hwnd);
 }
 
 int DetectMonitorRefreshRate() {
-    DEVMODEA dm = {};
-    dm.dmSize = sizeof(dm);
-    if (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) &&
-        dm.dmDisplayFrequency > 1) {
-        return static_cast<int>(dm.dmDisplayFrequency);
-    }
-    return 60;
+    int max_hz = 60;
+    EnumDisplayMonitors(
+        NULL, NULL,
+        [](HMONITOR hMon, HDC, LPRECT, LPARAM lp) -> BOOL {
+            int *out_max = reinterpret_cast<int *>(lp);
+            MONITORINFOEXA mi = {};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoA(hMon, &mi)) {
+                DEVMODEA dm = {};
+                dm.dmSize = sizeof(dm);
+                if (EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS,
+                                         &dm) &&
+                    dm.dmDisplayFrequency > 1) {
+                    int hz = static_cast<int>(dm.dmDisplayFrequency);
+                    if (hz > *out_max)
+                        *out_max = hz;
+                }
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&max_hz));
+    return max_hz;
 }
 
 void UpdateTargetFps() {
@@ -238,6 +248,8 @@ void ShowTrayMenu(HWND hwnd) {
 LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                                 LPARAM lParam) {
     switch (msg) {
+    case WM_NCHITTEST:
+        return HTTRANSPARENT;
     case WM_QUIRE_TRAY: {
         if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
             ShowTrayMenu(hwnd);
@@ -330,87 +342,6 @@ struct FloatDragState {
     RECT start_rect{0, 0, 0, 0};
 };
 static FloatDragState g_drag;
-
-static void ClearWindowClip(HWND handle) {
-    if (!IsWindow(handle)) {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        g_clipped_rects.erase(handle);
-        return;
-    }
-
-    bool was_clipped = false;
-    {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        was_clipped = (g_clipped_rects.erase(handle) > 0);
-    }
-
-    if (was_clipped) {
-        SetWindowRgn(handle, NULL, TRUE);
-    }
-}
-
-static bool ClipWindowToRect(HWND handle, int cx, int cy, int cw, int ch) {
-    if (!IsWindow(handle) || cw <= 0 || ch <= 0) {
-        ClearWindowClip(handle);
-        return false;
-    }
-
-    RECT windowRect = {0};
-    if (!GetWindowRect(handle, &windowRect)) {
-        return false;
-    }
-
-    LONG rw = windowRect.right - windowRect.left;
-    LONG rh = windowRect.bottom - windowRect.top;
-    if (rw <= 0 || rh <= 0) {
-        return false;
-    }
-
-    LONG clip_left = static_cast<LONG>(cx);
-    LONG clip_top = static_cast<LONG>(cy);
-    LONG clip_right = static_cast<LONG>(cx + cw);
-    LONG clip_bottom = static_cast<LONG>(cy + ch);
-
-    LONG l = (std::max)(0L, clip_left - windowRect.left);
-    LONG t = (std::max)(0L, clip_top - windowRect.top);
-    LONG r = (std::min)(rw, clip_right - windowRect.left);
-    LONG b = (std::min)(rh, clip_bottom - windowRect.top);
-
-    if (r <= l || b <= t) {
-        return false;
-    }
-
-    if (l == 0 && t == 0 && r == rw && b == rh) {
-        ClearWindowClip(handle);
-        return true;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        auto it = g_clipped_rects.find(handle);
-        if (it != g_clipped_rects.end() && it->second.left == l &&
-            it->second.top == t && it->second.right == r &&
-            it->second.bottom == b) {
-            return true;
-        }
-    }
-
-    HRGN hRgn = CreateRectRgn(l, t, r, b);
-    if (!hRgn) {
-        return false;
-    }
-
-    if (!SetWindowRgn(handle, hRgn, TRUE)) {
-        DeleteObject(hRgn);
-        return false;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        g_clipped_rects[handle] = RECT{l, t, r, b};
-    }
-    return true;
-}
 
 static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
 
@@ -796,10 +727,6 @@ void RestoreAllWindows() {
         to_restore.assign(g_managed_hwnds.begin(), g_managed_hwnds.end());
         g_managed_hwnds.clear();
     }
-    {
-        std::lock_guard<std::mutex> lock(g_clipped_mutex);
-        g_clipped_rects.clear();
-    }
 
     RECT wa = {0};
     int sw = GetSystemMetrics(SM_CXSCREEN);
@@ -818,7 +745,11 @@ void RestoreAllWindows() {
         if (!IsWindow(hwnd))
             continue;
 
-        SetWindowRgn(hwnd, NULL, TRUE);
+        if (g_msg_cloak != 0) {
+            DWORD_PTR res = 0;
+            SendMessageTimeoutW(hwnd, g_msg_cloak, 0, 0,
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 10, &res);
+        }
         ShowWindow(hwnd, SW_SHOWNA);
 
         BOOL false_val = FALSE;
@@ -1015,6 +946,9 @@ int main() {
             HWND handle = reinterpret_cast<HWND>(hwnd);
             if (!IsWindow(handle))
                 return;
+
+            auto move_t0 = std::chrono::steady_clock::now();
+            g_perf_move_calls++;
             SetWindowPos(
                 handle, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -1024,6 +958,9 @@ int main() {
             HWND handle = reinterpret_cast<HWND>(hwnd);
             if (!IsWindow(handle))
                 return;
+
+            auto move_t0 = std::chrono::steady_clock::now();
+            g_perf_move_calls++;
             SetWindowPos(handle, HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
                              SWP_FRAMECHANGED);
@@ -1138,6 +1075,9 @@ int main() {
             if (!IsWindow(handle))
                 return;
 
+            auto move_t0 = std::chrono::steady_clock::now();
+            g_perf_move_calls++;
+
             if (IsIconic(handle))
                 ShowWindow(handle, SW_RESTORE);
 
@@ -1164,14 +1104,13 @@ int main() {
             if (!IsWindow(handle))
                 return;
 
+            auto move_t0 = std::chrono::steady_clock::now();
+            g_perf_move_calls++;
+
             LONG ex_style = GetWindowLong(handle, GWL_EXSTYLE);
             if (opacity >= 0.999) {
                 if (ex_style & WS_EX_LAYERED) {
-                    SetWindowLong(handle, GWL_EXSTYLE,
-                                  ex_style & ~WS_EX_LAYERED);
-                    SetWindowPos(handle, NULL, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                                     SWP_FRAMECHANGED);
+                    SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
                 }
             } else {
                 if (!(ex_style & WS_EX_LAYERED)) {
@@ -1179,7 +1118,7 @@ int main() {
                                   ex_style | WS_EX_LAYERED);
                     SetWindowPos(handle, NULL, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                                     SWP_FRAMECHANGED);
+                                     SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
                 }
                 BYTE alpha = static_cast<BYTE>(opacity * 255.0);
                 SetLayeredWindowAttributes(handle, 0, alpha, LWA_ALPHA);
@@ -1197,7 +1136,8 @@ int main() {
         wm.set_function("get_cursor_pos", []() {
             POINT pt = {0, 0};
             GetCursorPos(&pt);
-            return std::make_pair(static_cast<int>(pt.x), static_cast<int>(pt.y));
+            return std::make_pair(static_cast<int>(pt.x),
+                                  static_cast<int>(pt.y));
         });
 
         wm.set_function("get_window_at_cursor", []() -> size_t {
@@ -1231,11 +1171,13 @@ int main() {
                             UINT state = static_cast<UINT>(
                                 SHAppBarMessage(ABM_GETSTATE, &abd));
                             if (state & ABS_AUTOHIDE) {
-                                HWND hTaskbar = FindWindowA("Shell_TrayWnd", NULL);
+                                HWND hTaskbar =
+                                    FindWindowA("Shell_TrayWnd", NULL);
                                 if (hTaskbar) {
                                     RECT rcBar;
                                     GetWindowRect(hTaskbar, &rcBar);
-                                    if (rcBar.top >= mi.rcMonitor.bottom - 100) {
+                                    if (rcBar.top >=
+                                        mi.rcMonitor.bottom - 100) {
                                         wk.bottom = mi.rcMonitor.bottom - 2;
                                     }
                                 }
@@ -1275,14 +1217,13 @@ int main() {
 
         wm.set_function("move_window", [](size_t hwnd, double x, double y,
                                           double w, double h,
-                                          sol::optional<bool> opt_floating,
-                                          sol::optional<double> opt_cx,
-                                          sol::optional<double> opt_cy,
-                                          sol::optional<double> opt_cw,
-                                          sol::optional<double> opt_ch) {
+                                          sol::optional<bool> opt_floating) {
             HWND handle = reinterpret_cast<HWND>(hwnd);
             if (!IsWindow(handle))
                 return;
+
+            auto move_t0 = std::chrono::steady_clock::now();
+            g_perf_move_calls++;
 
             TrackManagedWindow(handle);
 
@@ -1315,8 +1256,8 @@ int main() {
                 int ctm = frameRect.top - windowRect.top;
                 int crm = windowRect.right - frameRect.right;
                 int cbm = windowRect.bottom - frameRect.bottom;
-                if (clm >= 0 && clm < 64 && ctm >= 0 && ctm < 64 &&
-                    crm >= 0 && crm < 64 && cbm >= 0 && cbm < 64) {
+                if (clm >= 0 && clm < 64 && ctm >= 0 && ctm < 64 && crm >= 0 &&
+                    crm < 64 && cbm >= 0 && cbm < 64) {
                     lm = clm;
                     tm = ctm;
                     rm = crm;
@@ -1334,8 +1275,9 @@ int main() {
             int final_w = static_cast<int>(w) + lm + rm;
             int final_h = static_cast<int>(h) + tm + bm;
 
-            UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_DEFERERASE |
-                         SWP_ASYNCWINDOWPOS;
+            UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_DEFERERASE;
+            if (IsHungAppWindow(handle))
+                flags |= SWP_ASYNCWINDOWPOS;
             bool same_zorder = (wants_topmost == is_currently_topmost);
             if (same_zorder)
                 flags |= SWP_NOZORDER;
@@ -1350,67 +1292,15 @@ int main() {
             if (same_pos)
                 flags |= SWP_NOMOVE;
 
-            bool returning_from_offscreen = (windowRect.left < -10000);
-            if (returning_from_offscreen) {
-                flags |= SWP_FRAMECHANGED;
-            }
-
             if (!same_zorder || !same_size || !same_pos) {
                 SetWindowPos(handle, insertAfter, final_x, final_y, final_w,
                              final_h, flags);
-                if (returning_from_offscreen) {
-                    RedrawWindow(handle, NULL, NULL,
-                                 RDW_INVALIDATE | RDW_ALLCHILDREN);
-                }
             }
 
-            if (!wants_topmost && opt_cx.has_value() && opt_cy.has_value() &&
-                opt_cw.has_value() && opt_ch.has_value()) {
-                double cx = opt_cx.value();
-                double cy = opt_cy.value();
-                double cr_w = cx + opt_cw.value();
-                double cb_h = cy + opt_ch.value();
-                bool straddling =
-                    (x < cx - 1.0 || y < cy - 1.0 || (x + w) > cr_w + 1.0 ||
-                     (y + h) > cb_h + 1.0);
-                if (straddling) {
-                    int cl = (std::max)(0, static_cast<int>(cx) - final_x);
-                    int ct = (std::max)(0, static_cast<int>(cy) - final_y);
-                    int cr =
-                        (std::min)(final_w, static_cast<int>(cr_w) - final_x);
-                    int cb =
-                        (std::min)(final_h, static_cast<int>(cb_h) - final_y);
-                    if (cr > cl && cb > ct) {
-                        RECT rgn_box;
-                        if (GetWindowRgnBox(handle, &rgn_box) == ERROR) {
-                            DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
-                            DwmSetWindowAttribute(
-                                handle, DWMWA_NCRENDERING_POLICY, &policy,
-                                sizeof(policy));
-                        }
-                        HRGN rgn = CreateRectRgn(cl, ct, cr, cb);
-                        if (!SetWindowRgn(handle, rgn, TRUE)) {
-                            DeleteObject(rgn);
-                        }
-                    }
-                } else {
-                    RECT rgn_box;
-                    if (GetWindowRgnBox(handle, &rgn_box) != ERROR) {
-                        SetWindowRgn(handle, NULL, TRUE);
-                        DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
-                        DwmSetWindowAttribute(handle, DWMWA_NCRENDERING_POLICY,
-                                              &policy, sizeof(policy));
-                    }
-                }
-            } else {
-                RECT rgn_box;
-                if (GetWindowRgnBox(handle, &rgn_box) != ERROR) {
-                    SetWindowRgn(handle, NULL, TRUE);
-                    DWMNCRENDERINGPOLICY policy = DWMNCRP_USEWINDOWSTYLE;
-                    DwmSetWindowAttribute(handle, DWMWA_NCRENDERING_POLICY,
-                                          &policy, sizeof(policy));
-                }
-            }
+            g_perf_move_us += static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - move_t0)
+                    .count());
         });
 
         wm.set_function("move_to_monitor", [](size_t hwnd_val, int dir) {
@@ -1546,61 +1436,11 @@ int main() {
             HWND handle = reinterpret_cast<HWND>(hwnd);
             if (!IsWindow(handle))
                 return;
-            ShowWindowAsync(handle, cloak ? SW_HIDE : SW_SHOWNA);
-        });
 
-        wm.set_function("capture_snapshot", [](size_t hwnd) {
-            if (g_current_renderer)
-                return g_current_renderer->capture_window_snapshot(
-                    reinterpret_cast<HWND>(hwnd));
-            return false;
-        });
-
-        wm.set_function("release_snapshot", [](size_t hwnd) {
-            if (g_current_renderer)
-                g_current_renderer->release_window_snapshot(
-                    reinterpret_cast<HWND>(hwnd));
-        });
-
-        wm.set_function("clip_window_to_rect",
-                        [](size_t hwnd, int cx, int cy, int cw, int ch) {
-                            return ClipWindowToRect(
-                                reinterpret_cast<HWND>(hwnd), cx, cy, cw, ch);
-                        });
-
-        wm.set_function("clear_window_clip", [](size_t hwnd) {
-            ClearWindowClip(reinterpret_cast<HWND>(hwnd));
-        });
-
-        wm.set_function("overlaps_other_monitor", [](double x, double y,
-                                                     double w, double h) {
-            struct CheckData {
-                RECT win;
-                HMONITOR primary;
-                bool hit;
-            } data = {{static_cast<LONG>(x) + 4, static_cast<LONG>(y) + 4,
-                       static_cast<LONG>(x + w) - 4,
-                       static_cast<LONG>(y + h) - 4},
-                      MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY),
-                      false};
-            if (data.win.right <= data.win.left ||
-                data.win.bottom <= data.win.top)
-                return false;
-            EnumDisplayMonitors(
-                NULL, NULL,
-                [](HMONITOR hMon, HDC, LPRECT lprc, LPARAM lp) -> BOOL {
-                    auto *d = reinterpret_cast<CheckData *>(lp);
-                    if (hMon != d->primary && lprc) {
-                        RECT inter;
-                        if (IntersectRect(&inter, &d->win, lprc)) {
-                            d->hit = true;
-                            return FALSE;
-                        }
-                    }
-                    return TRUE;
-                },
-                reinterpret_cast<LPARAM>(&data));
-            return data.hit;
+            if (cloak) {
+                SetWindowPos(handle, HWND_NOTOPMOST, -25000, -25000, 0, 0,
+                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+            }
         });
         wm.set_function("enumerate_windows", []() {
             std::vector<size_t> hwnds;
@@ -1716,13 +1556,6 @@ int main() {
             if (g_current_renderer)
                 g_current_renderer->pop_clip();
         });
-        ui.set_function("draw_snapshot", [](size_t hwnd, float x, float y,
-                                            float w, float h) {
-            if (g_current_renderer)
-                return g_current_renderer->draw_window_snapshot(
-                    reinterpret_cast<HWND>(hwnd), x, y, w, h);
-            return false;
-        });
 
         WNDCLASSEXA wc = {sizeof(WNDCLASSEXA),
                           CS_HREDRAW | CS_VREDRAW,
@@ -1743,23 +1576,34 @@ int main() {
         int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
 
-        HWND overlay_hwnd =
-            CreateWindowExA(WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED |
-                                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                            "QuireOverlay", "QuireOverlay", WS_POPUP, vx, vy,
-                            (vw > 0 ? vw : GetSystemMetrics(SM_CXSCREEN)),
-                            (vh > 0 ? vh : GetSystemMetrics(SM_CYSCREEN)), NULL,
-                            NULL, wc.hInstance, NULL);
+#ifndef WS_EX_NOREDIRECTIONBITMAP
+#define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
+#endif
+        HWND overlay_hwnd = CreateWindowExA(
+            WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED |
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            "QuireOverlay", "QuireOverlay", WS_POPUP, vx, vy,
+            (vw > 0 ? vw : GetSystemMetrics(SM_CXSCREEN)),
+            (vh > 0 ? vh : GetSystemMetrics(SM_CYSCREEN)), NULL, NULL,
+            wc.hInstance, NULL);
 
         g_mouse_hook = SetWindowsHookExA(WH_MOUSE_LL, MouseProc,
                                          GetModuleHandleA(NULL), 0);
         g_input_hook = SetWindowsHookExA(WH_KEYBOARD_LL, InputKeyboardProc,
                                          GetModuleHandleA(NULL), 0);
+
+        g_msg_cloak = RegisterWindowMessageW(L"QuireHook_Cloak");
+        g_quire_hook_dll = LoadLibraryW(L"QuireHook.dll");
+        if (g_quire_hook_dll) {
+            auto cwp_proc = reinterpret_cast<HOOKPROC>(
+                GetProcAddress(g_quire_hook_dll, "QuireCallWndProc"));
+            if (cwp_proc) {
+                g_quire_cwp_hook = SetWindowsHookExW(WH_CALLWNDPROC, cwp_proc,
+                                                     g_quire_hook_dll, 0);
+            }
+        }
         g_overlay_hwnd = overlay_hwnd;
         SetLayeredWindowAttributes(overlay_hwnd, 0, 255, LWA_ALPHA);
-
-        MARGINS margins = {-1};
-        DwmExtendFrameIntoClientArea(overlay_hwnd, &margins);
 
         if (!g_renderer.init(overlay_hwnd)) {
             std::cerr << "Quire: Failed to initialize Renderer!" << std::endl;
@@ -1826,11 +1670,27 @@ int main() {
         std::thread(IPCServerThread).detach();
         std::thread(ConfigWatcherThread, configDir).detach();
 
+        HANDLE vblank_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+        std::thread([vblank_event]() {
+            while (g_running) {
+                if (FAILED(DwmFlush())) {
+                    Sleep(6);
+                }
+                SetEvent(vblank_event);
+            }
+        }).detach();
+
         MSG msg;
         using clock = std::chrono::steady_clock;
         auto next_frame = clock::now();
+        uint64_t tick_id = 0;
+        double last_wait_ms = 0.0;
+        DWORD last_wait_res = 0;
 
         while (g_running) {
+            tick_id++;
+            g_perf_move_calls = 0;
+            g_perf_move_us = 0;
             while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) {
                     g_running = false;
@@ -1949,21 +1809,26 @@ int main() {
                 }
             }
 
-            int fps = g_target_fps > 0 ? g_target_fps : 100;
+            bool overlay_vis = IsWindowVisible(g_overlay_hwnd) != FALSE;
+            bool vblank_ready =
+                vblank_event &&
+                (WaitForSingleObject(vblank_event, 0) == WAIT_OBJECT_0);
+
+            int fps = g_target_fps > 0 ? g_target_fps : 144;
             auto frame_duration = std::chrono::nanoseconds(1000000000LL / fps);
             auto now = clock::now();
 
-            if (now >= next_frame) {
-                next_frame += frame_duration;
-                if (now > next_frame + frame_duration) {
-                    next_frame = now + frame_duration;
-                }
+            if (vblank_ready || now >= next_frame) {
+                next_frame = now + frame_duration;
 
-                if (IsWindowVisible(g_overlay_hwnd)) {
+                double lua_ms = 0.0;
+                double present_ms = 0.0;
+                if (overlay_vis) {
                     g_current_renderer = &g_renderer;
                     g_renderer.begin_draw();
                     g_renderer.clear(0, 0, 0, 0);
 
+                    auto t_lua0 = clock::now();
                     if (g_lua) {
                         std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
                         if (g_lua) {
@@ -1976,34 +1841,53 @@ int main() {
                                         clock::now() - std::chrono::seconds(10);
                                     static std::string s_last_msg;
                                     sol::error err = res;
-                                    std::string msg = err.what();
-                                    if (msg != s_last_msg ||
+                                    std::string msg_err = err.what();
+                                    if (msg_err != s_last_msg ||
                                         (clock::now() - s_last_err) >
                                             std::chrono::seconds(3)) {
-                                        s_last_msg = msg;
+                                        s_last_msg = msg_err;
                                         s_last_err = clock::now();
-                                        std::cerr
-                                            << "[Quire Render Error]: " << msg
-                                            << std::endl;
+                                        std::cerr << "[Quire Render Error]: "
+                                                  << msg_err << std::endl;
                                     }
                                 }
                             }
                         }
                     }
+                    auto t_lua1 = clock::now();
+                    lua_ms = std::chrono::duration<double, std::milli>(t_lua1 -
+                                                                       t_lua0)
+                                 .count();
 
+                    auto t_pres0 = clock::now();
                     g_renderer.end_draw();
+                    auto t_pres1 = clock::now();
+                    present_ms = std::chrono::duration<double, std::milli>(
+                                     t_pres1 - t_pres0)
+                                     .count();
                 }
             }
 
-            now = clock::now();
-            if (now < next_frame) {
-                auto diff_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        next_frame - now)
-                        .count();
-                DWORD wait_ms = (diff_ms > 0) ? static_cast<DWORD>(diff_ms) : 1;
-                MsgWaitForMultipleObjects(0, NULL, FALSE, wait_ms, QS_ALLINPUT);
+            auto t_w0 = clock::now();
+            if (vblank_event) {
+                last_wait_res = MsgWaitForMultipleObjectsEx(
+                    1, &vblank_event, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            } else {
+                now = clock::now();
+                if (now < next_frame) {
+                    auto diff_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            next_frame - now)
+                            .count();
+                    DWORD wait_ms =
+                        (diff_ms > 0) ? static_cast<DWORD>(diff_ms) : 1;
+                    last_wait_res = MsgWaitForMultipleObjects(
+                        0, NULL, FALSE, wait_ms, QS_ALLINPUT);
+                }
             }
+            last_wait_ms =
+                std::chrono::duration<double, std::milli>(clock::now() - t_w0)
+                    .count();
         }
 
         {
@@ -2016,6 +1900,14 @@ int main() {
         UnhookWinEvent(hook_focus);
         UnhookWinEvent(hook_minimize);
         UnhookWinEvent(hook_movesize);
+        if (g_quire_cwp_hook) {
+            UnhookWindowsHookEx(g_quire_cwp_hook);
+            g_quire_cwp_hook = nullptr;
+        }
+        if (g_quire_hook_dll) {
+            FreeLibrary(g_quire_hook_dll);
+            g_quire_hook_dll = nullptr;
+        }
         if (g_mouse_hook)
             UnhookWindowsHookEx(g_mouse_hook);
         if (g_input_hook)

@@ -1,7 +1,10 @@
 #include "../include/renderer.hpp"
 #include <algorithm>
 #include <cmath>
-#include <dwmapi.h>
+#include <cstdint>
+#include <dxgi1_2.h>
+#include <dxgi1_3.h>
+
 
 static void utf8_to_wide(const std::string &src, std::wstring &dst) {
     if (src.empty()) {
@@ -46,12 +49,6 @@ Renderer::Renderer()
 Renderer::~Renderer() { shutdown(); }
 
 void Renderer::release_target_resources() {
-    for (auto &[_, snap] : snapshot_cache) {
-        if (snap.bmp)
-            snap.bmp->Release();
-    }
-    snapshot_cache.clear();
-
     for (auto &[_, b] : gradient_cache) {
         if (b)
             b->Release();
@@ -63,8 +60,39 @@ void Renderer::release_target_resources() {
         brush = nullptr;
     }
     if (target) {
+        target->SetTarget(nullptr);
         target->Release();
         target = nullptr;
+    }
+    if (target_bitmap) {
+        target_bitmap->Release();
+        target_bitmap = nullptr;
+    }
+    if (d2d_device) {
+        d2d_device->Release();
+        d2d_device = nullptr;
+    }
+    if (dcomp_overlay_visual) {
+        dcomp_overlay_visual->SetContent(nullptr);
+        dcomp_overlay_visual->Release();
+        dcomp_overlay_visual = nullptr;
+    }
+    if (dcomp_target) {
+        dcomp_target->SetRoot(nullptr);
+        dcomp_target->Release();
+        dcomp_target = nullptr;
+    }
+    if (dcomp_device) {
+        dcomp_device->Release();
+        dcomp_device = nullptr;
+    }
+    if (frame_waitable) {
+        CloseHandle(frame_waitable);
+        frame_waitable = nullptr;
+    }
+    if (swap_chain) {
+        swap_chain->Release();
+        swap_chain = nullptr;
     }
 }
 
@@ -91,7 +119,89 @@ void Renderer::shutdown() {
         factory->Release();
         factory = nullptr;
     }
+    if (d3d_context) {
+        d3d_context->Release();
+        d3d_context = nullptr;
+    }
+    if (d3d_device) {
+        d3d_device->Release();
+        d3d_device = nullptr;
+    }
     hwnd_target = nullptr;
+}
+
+bool Renderer::create_swapchain_target(UINT32 width, UINT32 height) {
+    if (!d3d_device || !target || !dcomp_device || !dcomp_overlay_visual)
+        return false;
+
+    IDXGIDevice *dxgiDevice = nullptr;
+    if (FAILED(d3d_device->QueryInterface(__uuidof(IDXGIDevice),
+                                          reinterpret_cast<void **>(&dxgiDevice))) ||
+        !dxgiDevice)
+        return false;
+
+    IDXGIAdapter *dxgiAdapter = nullptr;
+    HRESULT hr = dxgiDevice->GetAdapter(&dxgiAdapter);
+    dxgiDevice->Release();
+    if (FAILED(hr) || !dxgiAdapter)
+        return false;
+
+    IDXGIFactory2 *dxgiFactory = nullptr;
+    hr = dxgiAdapter->GetParent(__uuidof(IDXGIFactory2),
+                                reinterpret_cast<void **>(&dxgiFactory));
+    dxgiAdapter->Release();
+    if (FAILED(hr) || !dxgiFactory)
+        return false;
+
+    DXGI_SWAP_CHAIN_DESC1 scd = {};
+    scd.Width = width;
+    scd.Height = height;
+    scd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    scd.SampleDesc.Count = 1;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.BufferCount = 2;
+    scd.Scaling = DXGI_SCALING_STRETCH;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    scd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    scd.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+    hr = dxgiFactory->CreateSwapChainForComposition(d3d_device, &scd, nullptr,
+                                                    &swap_chain);
+    dxgiFactory->Release();
+    if (FAILED(hr) || !swap_chain)
+        return false;
+
+    IDXGISwapChain2 *sc2 = nullptr;
+    if (SUCCEEDED(swap_chain->QueryInterface(__uuidof(IDXGISwapChain2),
+                                             reinterpret_cast<void **>(&sc2))) &&
+        sc2) {
+        sc2->SetMaximumFrameLatency(1);
+        frame_waitable = sc2->GetFrameLatencyWaitableObject();
+        sc2->Release();
+    }
+
+    IDXGISurface *surface = nullptr;
+    hr = swap_chain->GetBuffer(0, __uuidof(IDXGISurface),
+                               reinterpret_cast<void **>(&surface));
+    if (FAILED(hr) || !surface)
+        return false;
+
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_PREMULTIPLIED),
+        current_dpi, current_dpi);
+
+    hr = target->CreateBitmapFromDxgiSurface(surface, &bp, &target_bitmap);
+    surface->Release();
+    if (FAILED(hr) || !target_bitmap)
+        return false;
+
+    target->SetTarget(target_bitmap);
+    dcomp_overlay_visual->SetContent(swap_chain);
+    target_width = static_cast<int>(width);
+    target_height = static_cast<int>(height);
+    return true;
 }
 
 bool Renderer::init(HWND hwnd) {
@@ -100,8 +210,14 @@ bool Renderer::init(HWND hwnd) {
 
     hwnd_target = hwnd;
 
-    if (!factory && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
-                                             &factory))) {
+    if (!init_d3d11()) {
+        return false;
+    }
+
+    if (!factory &&
+        FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                                 __uuidof(ID2D1Factory1), nullptr,
+                                 reinterpret_cast<void **>(&factory)))) {
         return false;
     }
 
@@ -119,26 +235,50 @@ bool Renderer::init(HWND hwnd) {
         (rc.right - rc.left > 0) ? static_cast<UINT32>(rc.right - rc.left) : 1;
     UINT32 height =
         (rc.bottom - rc.top > 0) ? static_cast<UINT32>(rc.bottom - rc.top) : 1;
-    D2D1_SIZE_U size = D2D1::SizeU(width, height);
 
     release_target_resources();
 
-    HRESULT hr = factory->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(
-            D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                              D2D1_ALPHA_MODE_PREMULTIPLIED),
-            current_dpi, current_dpi),
-        D2D1::HwndRenderTargetProperties(hwnd, size,
-                                         D2D1_PRESENT_OPTIONS_IMMEDIATELY),
-        &target);
-
-    if (SUCCEEDED(hr) && target) {
-        target->SetDpi(current_dpi, current_dpi);
-        target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        return true;
+    IDXGIDevice *dxgiDevice = nullptr;
+    if (FAILED(d3d_device->QueryInterface(
+            __uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgiDevice))) ||
+        !dxgiDevice) {
+        return false;
     }
-    return false;
+
+    HRESULT hr = factory->CreateDevice(dxgiDevice, &d2d_device);
+    if (SUCCEEDED(hr) && d2d_device) {
+        hr = d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                             &target);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = DCompositionCreateDevice2(
+            dxgiDevice, __uuidof(IDCompositionDesktopDevice),
+            reinterpret_cast<void **>(&dcomp_device));
+    }
+    dxgiDevice->Release();
+
+    if (FAILED(hr) || !target || !dcomp_device) {
+        release_target_resources();
+        return false;
+    }
+
+    if (FAILED(dcomp_device->CreateTargetForHwnd(hwnd, TRUE, &dcomp_target)) ||
+        FAILED(dcomp_device->CreateVisual(&dcomp_overlay_visual))) {
+        release_target_resources();
+        return false;
+    }
+
+    dcomp_target->SetRoot(dcomp_overlay_visual);
+
+    if (!create_swapchain_target(width, height)) {
+        release_target_resources();
+        return false;
+    }
+
+    target->SetDpi(current_dpi, current_dpi);
+    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    dcomp_device->Commit();
+    return true;
 }
 
 void Renderer::begin_draw() {
@@ -146,9 +286,10 @@ void Renderer::begin_draw() {
         init(hwnd_target);
     }
     if (target) {
-        float vx = static_cast<float>(GetSystemMetrics(SM_XVIRTUALSCREEN));
-        float vy = static_cast<float>(GetSystemMetrics(SM_YVIRTUALSCREEN));
-        target->SetTransform(D2D1::Matrix3x2F::Translation(-vx, -vy));
+        virtual_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        virtual_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        target->SetTransform(D2D1::Matrix3x2F::Translation(
+            -static_cast<float>(virtual_x), -static_cast<float>(virtual_y)));
 
         clip_depth = 0;
         target->BeginDraw();
@@ -166,8 +307,16 @@ void Renderer::end_draw() {
         target->PopAxisAlignedClip();
         clip_depth--;
     }
+
     HRESULT hr = target->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET || FAILED(hr)) {
+    if (SUCCEEDED(hr) && swap_chain) {
+        hr = swap_chain->Present(0, 0);
+    }
+    if (SUCCEEDED(hr) && dcomp_device) {
+        hr = dcomp_device->Commit();
+    }
+    if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED ||
+        hr == DXGI_ERROR_DEVICE_RESET || FAILED(hr)) {
         release_target_resources();
     }
 }
@@ -488,130 +637,21 @@ void Renderer::fill_circle(float x, float y, float radius, float r, float g,
     target->FillEllipse(el, brush);
 }
 
-void Renderer::release_window_snapshot(HWND hwnd) {
-    auto it = snapshot_cache.find(hwnd);
-    if (it != snapshot_cache.end()) {
-        if (it->second.bmp) {
-            it->second.bmp->Release();
-        }
-        snapshot_cache.erase(it);
+bool Renderer::init_d3d11() {
+    if (d3d_device && d3d_context)
+        return true;
+
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1,
+                                  D3D_FEATURE_LEVEL_11_0};
+    D3D_FEATURE_LEVEL outLevel;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                   flags, levels, 2, D3D11_SDK_VERSION,
+                                   &d3d_device, &outLevel, &d3d_context);
+    if (FAILED(hr)) {
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
+                               levels, 2, D3D11_SDK_VERSION, &d3d_device,
+                               &outLevel, &d3d_context);
     }
-}
-
-bool Renderer::capture_window_snapshot(HWND hwnd) {
-    if (!target || !IsWindow(hwnd))
-        return false;
-
-    release_window_snapshot(hwnd);
-
-    RECT rc = {0};
-    if (!GetWindowRect(hwnd, &rc))
-        return false;
-
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0)
-        return false;
-
-    float lm = 0.0f, tm = 0.0f, rm = 0.0f, bm = 0.0f;
-    RECT frameRect = {0};
-    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS,
-                                        &frameRect, sizeof(RECT)))) {
-        lm = static_cast<float>((std::max)(0L, frameRect.left - rc.left));
-        tm = static_cast<float>((std::max)(0L, frameRect.top - rc.top));
-        rm = static_cast<float>((std::max)(0L, rc.right - frameRect.right));
-        bm = static_cast<float>((std::max)(0L, rc.bottom - frameRect.bottom));
-    }
-
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *bits = nullptr;
-    HDC screenDC = GetDC(NULL);
-    HDC memDC = CreateCompatibleDC(screenDC);
-    HBITMAP hBmp =
-        CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!hBmp || !bits) {
-        if (hBmp)
-            DeleteObject(hBmp);
-        DeleteDC(memDC);
-        ReleaseDC(NULL, screenDC);
-        return false;
-    }
-
-    HGDIOBJ oldObj = SelectObject(memDC, hBmp);
-    BOOL ok = PrintWindow(hwnd, memDC, 0x00000002);
-    if (!ok) {
-        ok = PrintWindow(hwnd, memDC, 0);
-    }
-    SelectObject(memDC, oldObj);
-
-    ID2D1Bitmap *d2dBmp = nullptr;
-    if (ok) {
-        const uint8_t *px = static_cast<const uint8_t *>(bits);
-        size_t total_px = static_cast<size_t>(w) * static_cast<size_t>(h);
-        size_t step = (std::max)(static_cast<size_t>(1), total_px / 64);
-        bool has_content = false;
-        for (size_t i = 0; i < total_px; i += step) {
-            size_t off = i * 4;
-            if (px[off] != 0 || px[off + 1] != 0 || px[off + 2] != 0) {
-                has_content = true;
-                break;
-            }
-        }
-        if (has_content) {
-            D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                                  D2D1_ALPHA_MODE_IGNORE));
-            target->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(w),
-                                             static_cast<UINT32>(h)),
-                                 bits, static_cast<UINT32>(w * 4), &props,
-                                 &d2dBmp);
-        }
-    }
-
-    DeleteObject(hBmp);
-    DeleteDC(memDC);
-    ReleaseDC(NULL, screenDC);
-
-    if (!d2dBmp)
-        return false;
-
-    WindowSnapshot snap;
-    snap.bmp = d2dBmp;
-    snap.w = static_cast<float>(w);
-    snap.h = static_cast<float>(h);
-    snap.lm = lm;
-    snap.tm = tm;
-    snap.rm = rm;
-    snap.bm = bm;
-    snapshot_cache[hwnd] = snap;
-    return true;
-}
-
-bool Renderer::draw_window_snapshot(HWND hwnd, float x, float y, float w,
-                                    float h) {
-    if (!target || w <= 0.0f || h <= 0.0f)
-        return false;
-
-    auto it = snapshot_cache.find(hwnd);
-    if (it == snapshot_cache.end() || !it->second.bmp)
-        return false;
-
-    const WindowSnapshot &snap = it->second;
-    float src_r = snap.w - snap.rm;
-    float src_b = snap.h - snap.bm;
-    if (src_r <= snap.lm || src_b <= snap.tm)
-        return false;
-
-    D2D1_RECT_F dstRect = D2D1::RectF(x, y, x + w, y + h);
-    D2D1_RECT_F srcRect = D2D1::RectF(snap.lm, snap.tm, src_r, src_b);
-    target->DrawBitmap(snap.bmp, dstRect, 1.0f,
-                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
-    return true;
+    return SUCCEEDED(hr) && d3d_device && d3d_context;
 }

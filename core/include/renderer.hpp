@@ -1,10 +1,16 @@
 #pragma once
 
-#include <d2d1.h>
+#include <cstdint>
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dwmapi.h>
 #include <dwrite.h>
+#include <dxgi1_3.h>
 #include <string>
 #include <unordered_map>
 #include <windows.h>
+
 
 class Renderer {
   public:
@@ -56,9 +62,7 @@ class Renderer {
     void push_clip(float x, float y, float w, float h);
     void pop_clip();
 
-    bool capture_window_snapshot(HWND hwnd);
-    bool draw_window_snapshot(HWND hwnd, float x, float y, float w, float h);
-    void release_window_snapshot(HWND hwnd);
+    HANDLE get_frame_waitable() const { return frame_waitable; }
 
   private:
     struct GradientKey {
@@ -100,34 +104,38 @@ class Renderer {
         uint32_t last_frame;
     };
 
-    struct WindowSnapshot {
-        ID2D1Bitmap *bmp = nullptr;
-        float w = 0.0f;
-        float h = 0.0f;
-        float lm = 0.0f;
-        float tm = 0.0f;
-        float rm = 0.0f;
-        float bm = 0.0f;
-    };
-
     HWND hwnd_target;
-    ID2D1Factory *factory;
-    ID2D1HwndRenderTarget *target;
+    ID2D1Factory1 *factory;
+    ID2D1Device *d2d_device = nullptr;
+    ID2D1DeviceContext *target;
+    ID2D1Bitmap1 *target_bitmap = nullptr;
     ID2D1SolidColorBrush *brush;
     IDWriteFactory *writeFactory;
+    ID3D11Device *d3d_device = nullptr;
+    ID3D11DeviceContext *d3d_context = nullptr;
+    IDXGISwapChain1 *swap_chain = nullptr;
+    HANDLE frame_waitable = nullptr;
+    IDCompositionDesktopDevice *dcomp_device = nullptr;
+    IDCompositionTarget *dcomp_target = nullptr;
+    IDCompositionVisual2 *dcomp_overlay_visual = nullptr;
 
     std::unordered_map<std::wstring, IDWriteTextFormat *> font_cache;
     std::unordered_map<GradientKey, ID2D1LinearGradientBrush *, GradientKeyHash>
         gradient_cache;
     std::unordered_map<TextLayoutKey, CachedLayout, TextLayoutKeyHash>
         layout_cache;
-    std::unordered_map<HWND, WindowSnapshot> snapshot_cache;
 
     uint32_t frame_index;
     float current_dpi;
     int clip_depth;
+    int target_width = 0;
+    int target_height = 0;
+    int virtual_x = 0;
+    int virtual_y = 0;
 
     void release_target_resources();
+    bool init_d3d11();
+    bool create_swapchain_target(UINT32 width, UINT32 height);
     void set_brush_color(float r, float g, float b, float a);
     IDWriteTextFormat *get_cached_text_format(const std::wstring &font,
                                               float size);

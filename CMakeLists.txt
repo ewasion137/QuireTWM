@@ -54,4 +54,5 @@ add_custom_target(sync_scripts ALL
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts"
     "$<TARGET_FILE_DIR:QuireTWM>/scripts"
 )
+
 add_dependencies(QuireTWM sync_scripts)
