@@ -63,6 +63,12 @@ Quire.config = {
         damping = 24,
         mass = 1.0
     },
+    padding = {
+        top = 0,
+        bottom = 0,
+        left = 0,
+        right = 0
+    },
     enable_minimap = true,
     smart_gaps = true,
     smart_borders = false,
@@ -144,6 +150,26 @@ function Quire.is_tiled(hwnd)
     return (col_idx ~= nil) and not Quire.floating_windows[hwnd]
 end
 
+local function apply_monitor_padding()
+    local pad = Quire.config.padding
+    if not pad then
+        return
+    end
+    local pt = pad.top or 0
+    local pb = pad.bottom or 0
+    local pl = pad.left or 0
+    local pr = pad.right or 0
+    if pt == 0 and pb == 0 and pl == 0 and pr == 0 then
+        return
+    end
+    for _, m in ipairs(Quire.monitors) do
+        m.wx = m.wx + pl
+        m.wy = m.wy + pt
+        m.ww = math.max(100, m.ww - pl - pr)
+        m.wh = math.max(100, m.wh - pt - pb)
+    end
+end
+
 local function refresh_monitors()
     if wm.get_monitors then
         local mons = wm.get_monitors()
@@ -168,6 +194,7 @@ local function refresh_monitors()
                 end
             end
             Quire.active_monitor = math.max(1, math.min(#mons, Quire.active_monitor))
+            apply_monitor_padding()
             return
         end
     end
@@ -201,9 +228,9 @@ local function refresh_monitors()
             workspaces = {}
         }
     end
+    apply_monitor_padding()
 end
 
-refresh_monitors()
 
 local function get_mon_state(mon_id)
     if #Quire.monitors == 0 then
@@ -2218,6 +2245,7 @@ Quire.reload_config = function()
         if Quire.config.rounding then
             Quire.theme.rounding = Quire.config.rounding
         end
+        refresh_monitors()
         recheck_tiled_windows()
         log("Config reloaded successfully!")
         if Quire.isle and Quire.isle.show_toast then
@@ -2233,6 +2261,7 @@ Quire.reload_config = function()
         end
     end
 end
+
 
 local vert_scroll_accum = 0.0
 local last_scroll_time = 0.0
@@ -2651,5 +2680,7 @@ isle.init()
 if initial_config_err and isle.show_toast then
     isle.show_toast(initial_config_err, "error")
 end
+
+refresh_monitors()
 
 Quire.retile()

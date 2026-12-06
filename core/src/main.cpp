@@ -160,6 +160,9 @@ void UpdateTargetFps() {
 void ShowTrayMenu(HWND hwnd) {
     POINT pt;
     GetCursorPos(&pt);
+
+    // Ставим фокус на скрытый/фиктивный таргет или разрешаем меню обработать
+    // клик мимо
     SetForegroundWindow(hwnd);
 
     HMENU hMenu = CreatePopupMenu();
@@ -202,10 +205,9 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuA(hMenu, MF_STRING, ID_TRAY_EXIT,
                 "Quit QuireTWM (Restore Windows)");
 
-    int cmd =
-        TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                       pt.x, pt.y, 0, hwnd, NULL);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
+    // TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD
+    int cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y,
+                             0, hwnd, NULL);
 
     DestroyMenu(hSubMenu);
     DestroyMenu(hMenu);
@@ -299,6 +301,23 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
         }
         return 1;
+    }
+    case WM_SETTINGCHANGE: {
+        if (wParam == SPI_SETWORKAREA) {
+            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE);
+            if (g_lua) {
+                std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+                sol::protected_function fn =
+                    (*g_lua)["Quire"]["on_monitors_changed"];
+                if (fn.valid())
+                    fn();
+            }
+        }
+        return 0;
     }
     case WM_DISPLAYCHANGE: {
         UpdateTargetFps();
