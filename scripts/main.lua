@@ -231,7 +231,6 @@ local function refresh_monitors()
     apply_monitor_padding()
 end
 
-
 local function get_mon_state(mon_id)
     if #Quire.monitors == 0 then
         refresh_monitors()
@@ -402,11 +401,16 @@ local function apply_rules(hwnd, title, class)
         if proc:find(p, 1, true) or low_title:find(p, 1, true) or low_class:find(p, 1, true) then
             Quire.floating_windows[hwnd] = true
 
-            local wx, wy, ww, wh = wm.get_work_area()
-            local fw = math.floor(ww * 0.60)
-            local fh = math.floor(wh * 0.70)
-            local fx = wx + math.floor((ww - fw) / 2)
-            local fy = wy + math.floor((wh - fh) / 2)
+            local mon_id = get_cursor_monitor_id()
+            local ms = get_mon_state(mon_id)
+            Quire.window_ws[hwnd] = ms.current_workspace
+            Quire.window_mon[hwnd] = mon_id
+
+            local mon = Quire.monitors[mon_id] or get_primary_monitor()
+            local fw = math.floor(mon.ww * 0.60)
+            local fh = math.floor(mon.wh * 0.70)
+            local fx = mon.wx + math.floor((mon.ww - fw) / 2)
+            local fy = mon.wy + math.floor((mon.wh - fh) / 2)
 
             Quire.floating_rects[hwnd] = {fx, fy, fw, fh}
             wm.move_window(hwnd, fx, fy, fw, fh, true)
@@ -605,9 +609,10 @@ function Quire.retile(target_mon_id)
                     for ci, col in ipairs(ws.columns) do
                         local h = col.windows[1]
                         local t = h and targets[h]
-                        table.insert(dbg_cols, string.format("c%d(0x%X:%s x=%s w=%s)", ci, h or 0,
-                            tostring(col.width or cfg.default_column_width), tostring(t and t.world_x or "?"),
-                            tostring(t and t.w or "?")))
+                        table.insert(dbg_cols,
+                            string.format("c%d(0x%X:%s x=%s w=%s)", ci, h or 0,
+                                tostring(col.width or cfg.default_column_width), tostring(t and t.world_x or "?"),
+                                tostring(t and t.w or "?")))
                     end
                     dlog(string.format("[RETILE] mon=%d ws=%d cam_t=%.1f max_cam=%.1f cols=[%s]", mon_id,
                         ms.current_workspace, ms.camera_target_x, max_cam_x, table.concat(dbg_cols, ", ")))
@@ -1113,6 +1118,12 @@ function Quire.switch_workspace(target_ws)
     local target_mon_id = get_cursor_monitor_id()
     Quire.suppress_switch_until = get_wall_time() + 1.2
 
+    local cur_ms = get_mon_state(target_mon_id)
+    local old_ws = get_ws(cur_ms.current_workspace, target_mon_id)
+    if Quire.focused_window and wm.is_window(Quire.focused_window) then
+        old_ws.last_focused = Quire.focused_window
+    end
+
     if mode == false then
         for mon_id, _ in ipairs(Quire.monitors) do
             switch_single_monitor(mon_id, target_ws)
@@ -1127,11 +1138,20 @@ function Quire.switch_workspace(target_ws)
     local ms = get_mon_state(target_mon_id)
     Quire.current_workspace = ms.current_workspace
     local new_ws = get_ws(ms.current_workspace, target_mon_id)
-    if #new_ws.columns > 0 and #new_ws.columns[1].windows > 0 then
-        Quire.focused_window = new_ws.columns[1].windows[1]
-        wm.focus_window(Quire.focused_window)
-    else
-        Quire.focused_window = nil
+
+    -- Восстанавливаем фокус на то окно, на котором он был, а не тупо на первое
+    local restore_win = new_ws.last_focused
+    if not restore_win or not wm.is_window(restore_win) or Quire.closing_windows[restore_win] then
+        restore_win = nil
+        if #new_ws.columns > 0 and #new_ws.columns[1].windows > 0 then
+            restore_win = new_ws.columns[1].windows[1]
+        end
+    end
+
+    Quire.focused_window = restore_win
+    if restore_win then
+        new_ws.last_focused = restore_win
+        wm.focus_window(restore_win)
     end
 
     trigger_hud(target_mon_id)
@@ -1295,7 +1315,6 @@ Quire.on_mouse_move = function(mx, my)
     end
 end
 
-
 park_inactive_workspaces = function()
     for mon_id, ms in pairs(Quire.mon_states) do
         for ws_id, ws in pairs(ms.workspaces) do
@@ -1310,6 +1329,24 @@ park_inactive_workspaces = function()
                             curr.needs_sync = true
                         end
                     end
+                end
+            end
+        end
+    end
+
+    -- Прячем floating окна неактивных воркспейсов
+    for hwnd, _ in pairs(Quire.floating_windows) do
+        if wm.is_window(hwnd) and hwnd ~= Quire.scratchpad_hwnd then
+            local win_mon = Quire.window_mon[hwnd] or Quire.active_monitor or 1
+            local ms = get_mon_state(win_mon)
+            local win_ws = Quire.window_ws[hwnd] or ms.current_workspace
+            local should_show = (win_ws == ms.current_workspace) or (win_ws == ms.animating_ws)
+
+            wm.cloak_window(hwnd, not should_show)
+            if should_show then
+                local r = Quire.floating_rects[hwnd]
+                if r then
+                    wm.move_window(hwnd, r[1], r[2], r[3], r[4], true)
                 end
             end
         end
@@ -1622,10 +1659,12 @@ function Quire.toggle_floating()
         Quire.window_mon[focused] = mon_id
         Quire.active_monitor = mon_id
         Quire.focused_window = focused
+        ws.last_focused = focused
         Quire.retile(mon_id)
     else
         local col_idx, row_idx, ws, _, mon_id = Quire.find_window_pos(focused)
         mon_id = mon_id or get_window_monitor_id(focused)
+        local ms = get_mon_state(mon_id)
         local mon = Quire.monitors[mon_id] or get_primary_monitor()
         if col_idx then
             table.remove(ws.columns[col_idx].windows, row_idx)
@@ -1635,6 +1674,8 @@ function Quire.toggle_floating()
         end
 
         Quire.floating_windows[focused] = true
+        Quire.window_ws[focused] = ms.current_workspace
+        Quire.window_mon[focused] = mon_id
         Quire.window_targets[focused] = nil
         Quire.window_currents[focused] = nil
 
@@ -1650,6 +1691,7 @@ function Quire.toggle_floating()
         end
         wm.focus_window(focused)
         Quire.focused_window = focused
+        ws.last_focused = focused
         Quire.retile(mon_id)
     end
     trigger_hud()
@@ -1788,6 +1830,11 @@ Quire.dispatch_event = function(event_type, hwnd, title)
         end
 
         Quire.focused_window = hwnd
+        local f_ws = get_ws(nil, mon_id)
+        if f_ws then
+            f_ws.last_focused = hwnd
+        end
+
         if Quire.hooks.on_window_focus then
             pcall(Quire.hooks.on_window_focus, hwnd, title, class)
         end
@@ -2162,8 +2209,6 @@ Quire.on_render_overlay = function()
     launcher.draw(1.0)
 end
 
-
-
 Quire.on_alttab_action = function(action_type)
     alttab.action(action_type)
 end
@@ -2261,7 +2306,6 @@ Quire.reload_config = function()
         end
     end
 end
-
 
 local vert_scroll_accum = 0.0
 local last_scroll_time = 0.0

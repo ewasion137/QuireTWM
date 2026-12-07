@@ -85,7 +85,8 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
         return targets, 0.0, 0.0, ww
     end
 
-    local is_smart = cfg.smart_gaps and (#cols == 1 and #cols[1].windows == 1)
+    local is_single = (#cols == 1 and #cols[1].windows == 1)
+    local is_smart = cfg.smart_gaps and is_single and ((cols[1].width or cfg.default_column_width) >= 0.99)
     local gaps_in = is_smart and 0 or cfg.gaps_in
     local gaps_out = is_smart and 0 or cfg.gaps_out
 
@@ -95,7 +96,7 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
 
     for _, col in ipairs(cols) do
         local ratio = math.max(0.2, math.min(1.0, col.width or cfg.default_column_width))
-        local col_w = is_smart and avail_w or math.max(1, math.floor(avail_w * ratio))
+        local col_w = math.max(1, math.floor(avail_w * ratio))
         local num_wins = #col.windows
         local total_gap_h = (num_wins - 1) * gaps_in
         local win_h = math.floor((avail_h - total_gap_h) / math.max(1, num_wins))
@@ -118,7 +119,6 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
         cur_x = cur_x + col_w + gaps_in
     end
 
-    -- Absolute right edge of the ribbon including the outer gap
     local content_right = cur_x - gaps_in + gaps_out
     local max_cam_x = math.max(0, content_right - (wx + ww))
 
@@ -131,7 +131,6 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
 
     return targets, target_cam_x, max_cam_x, content_right
 end
-
 
 
 function ribbon.add_window(ws, hwnd, focused_hwnd, default_width)
