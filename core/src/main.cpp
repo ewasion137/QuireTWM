@@ -1248,6 +1248,8 @@ int main() {
 
             if (IsZoomed(handle))
                 ShowWindow(handle, SW_RESTORE);
+            if (IsIconic(handle))
+                return;
 
             if (x < -10000.0) {
                 SetWindowPos(handle, HWND_NOTOPMOST, -20000, -20000, 0, 0,
