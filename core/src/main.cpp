@@ -1091,14 +1091,11 @@ int main() {
 
         wm.set_function("focus_window", [](size_t hwnd) {
             HWND handle = reinterpret_cast<HWND>(hwnd);
-            if (!IsWindow(handle))
+            if (!IsWindow(handle) || IsIconic(handle))
                 return;
 
             auto move_t0 = std::chrono::steady_clock::now();
             g_perf_move_calls++;
-
-            if (IsIconic(handle))
-                ShowWindow(handle, SW_RESTORE);
 
             HWND fg = GetForegroundWindow();
             if (fg == handle)
@@ -1246,10 +1243,11 @@ int main() {
 
             TrackManagedWindow(handle);
 
-            if (IsZoomed(handle))
-                ShowWindow(handle, SW_RESTORE);
             if (IsIconic(handle))
                 return;
+
+            if (IsZoomed(handle))
+                ShowWindow(handle, SW_RESTORE);
 
             if (x < -10000.0) {
                 SetWindowPos(handle, HWND_NOTOPMOST, -20000, -20000, 0, 0,
@@ -1459,8 +1457,39 @@ int main() {
                 return;
 
             if (cloak) {
+                if (IsIconic(handle))
+                    return;
+
                 SetWindowPos(handle, HWND_NOTOPMOST, -25000, -25000, 0, 0,
-                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+                             SWP_NOSIZE | SWP_NOACTIVATE);
+
+                RECT rc = {0};
+                if (GetWindowRect(handle, &rc) && rc.left > -10000) {
+                    if (g_quire_cwp_hook && g_msg_cloak != 0) {
+                        DWORD_PTR res = 0;
+                        SendMessageTimeoutW(handle, g_msg_cloak, 1, 0,
+                                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 30,
+                                            &res);
+                        BOOL is_cloaked = FALSE;
+                        if (SUCCEEDED(DwmGetWindowAttribute(
+                                handle, DWMWA_CLOAKED, &is_cloaked,
+                                sizeof(is_cloaked))) &&
+                            is_cloaked) {
+                            return;
+                        }
+                    }
+                    ShowWindowAsync(handle, SW_HIDE);
+                }
+            } else {
+                if (g_quire_cwp_hook && g_msg_cloak != 0) {
+                    DWORD_PTR res = 0;
+                    SendMessageTimeoutW(handle, g_msg_cloak, 0, 0,
+                                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 30,
+                                        &res);
+                }
+                if (!IsWindowVisible(handle)) {
+                    ShowWindowAsync(handle, SW_SHOWNA);
+                }
             }
         });
         wm.set_function("enumerate_windows", []() {
