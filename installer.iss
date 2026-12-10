@@ -1,5 +1,5 @@
 #define MyAppName "QuireTWM"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "ewasion137"
 #define MyAppURL "https://github.com/ewasion137/QuireTWM"
 #define MyAppExeName "QuireTWM.exe"

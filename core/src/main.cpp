@@ -64,9 +64,6 @@ Renderer *g_current_renderer = nullptr;
 
 static HHOOK g_mouse_hook = nullptr;
 static HHOOK g_input_hook = nullptr;
-static HHOOK g_quire_cwp_hook = nullptr;
-static HMODULE g_quire_hook_dll = nullptr;
-static UINT g_msg_cloak = 0;
 static bool g_input_capture = false;
 
 static uint64_t g_perf_move_calls = 0;
@@ -764,11 +761,6 @@ void RestoreAllWindows() {
         if (!IsWindow(hwnd))
             continue;
 
-        if (g_msg_cloak != 0) {
-            DWORD_PTR res = 0;
-            SendMessageTimeoutW(hwnd, g_msg_cloak, 0, 0,
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 10, &res);
-        }
         ShowWindow(hwnd, SW_SHOWNA);
 
         BOOL false_val = FALSE;
@@ -1465,28 +1457,9 @@ int main() {
 
                 RECT rc = {0};
                 if (GetWindowRect(handle, &rc) && rc.left > -10000) {
-                    if (g_quire_cwp_hook && g_msg_cloak != 0) {
-                        DWORD_PTR res = 0;
-                        SendMessageTimeoutW(handle, g_msg_cloak, 1, 0,
-                                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 30,
-                                            &res);
-                        BOOL is_cloaked = FALSE;
-                        if (SUCCEEDED(DwmGetWindowAttribute(
-                                handle, DWMWA_CLOAKED, &is_cloaked,
-                                sizeof(is_cloaked))) &&
-                            is_cloaked) {
-                            return;
-                        }
-                    }
                     ShowWindowAsync(handle, SW_HIDE);
                 }
             } else {
-                if (g_quire_cwp_hook && g_msg_cloak != 0) {
-                    DWORD_PTR res = 0;
-                    SendMessageTimeoutW(handle, g_msg_cloak, 0, 0,
-                                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 30,
-                                        &res);
-                }
                 if (!IsWindowVisible(handle)) {
                     ShowWindowAsync(handle, SW_SHOWNA);
                 }
@@ -1642,16 +1615,6 @@ int main() {
         g_input_hook = SetWindowsHookExA(WH_KEYBOARD_LL, InputKeyboardProc,
                                          GetModuleHandleA(NULL), 0);
 
-        g_msg_cloak = RegisterWindowMessageW(L"QuireHook_Cloak");
-        g_quire_hook_dll = LoadLibraryW(L"QuireHook.dll");
-        if (g_quire_hook_dll) {
-            auto cwp_proc = reinterpret_cast<HOOKPROC>(
-                GetProcAddress(g_quire_hook_dll, "QuireCallWndProc"));
-            if (cwp_proc) {
-                g_quire_cwp_hook = SetWindowsHookExW(WH_CALLWNDPROC, cwp_proc,
-                                                     g_quire_hook_dll, 0);
-            }
-        }
         g_overlay_hwnd = overlay_hwnd;
         SetLayeredWindowAttributes(overlay_hwnd, 0, 255, LWA_ALPHA);
 
@@ -1950,14 +1913,6 @@ int main() {
         UnhookWinEvent(hook_focus);
         UnhookWinEvent(hook_minimize);
         UnhookWinEvent(hook_movesize);
-        if (g_quire_cwp_hook) {
-            UnhookWindowsHookEx(g_quire_cwp_hook);
-            g_quire_cwp_hook = nullptr;
-        }
-        if (g_quire_hook_dll) {
-            FreeLibrary(g_quire_hook_dll);
-            g_quire_hook_dll = nullptr;
-        }
         if (g_mouse_hook)
             UnhookWindowsHookEx(g_mouse_hook);
         if (g_input_hook)
