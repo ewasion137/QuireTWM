@@ -32,7 +32,7 @@ Config Generator: https://ewasion137.github.io/Quire
 
 ## 1. General Settings
 
-Set frame rate, gaps, rounded corners, borders, opacity and UI widgets:
+Set frame rate, gaps, bar padding, rounded corners, borders, opacity and UI widgets:
 
 ```lua
 -- Max FPS (0 matches your monitor refresh rate)
@@ -44,19 +44,28 @@ Quire.config.gaps_in = 8
 -- Space between windows and screen edges in pixels
 Quire.config.gaps_out = 14
 
+-- Extra screen padding in pixels (useful for floating bars like YASB that don't reserve Windows AppBar space)
+Quire.config.padding = {
+    top = 0,
+    bottom = 0,
+    left = 0,
+    right = 0
+}
+
 -- Corner rounding in pixels
 Quire.config.rounding = 10
 
 -- Border width in pixels
 Quire.config.border_size = 2
 
--- Starting width for new columns (0.1 to 1.0)
+-- Starting width for new columns (0.2 to 1.0)
 Quire.config.default_column_width = 1.0
 
 -- Focus windows when the mouse moves over them
 Quire.config.focus_follows_mouse = false
 
 -- Opacity for unfocused windows (0.2 to 1.0)
+-- Tip: set to 1.0 for best drag/scroll smoothness (avoids WS_EX_LAYERED overhead)
 Quire.config.inactive_opacity = 0.90
 
 -- Optional opacity override for windows on inactive monitors (0.2 to 1.0, nil uses per-monitor focus)
@@ -65,22 +74,26 @@ Quire.config.secondary_opacity = nil
 -- Multi-monitor workspace mode: true (independent), false (synced), "falsebfw" (independent workspaces with cross-monitor focus)
 Quire.config.monitor_workspaces = true
 
--- Remove gaps when only one window is open on a workspace
+-- Remove gaps when only one window is open on a workspace (at 100% width)
 Quire.config.smart_gaps = true
 
 -- Remove borders when only one window is open on a workspace
 Quire.config.smart_borders = false
 
--- Show or hide the top Isle widget and the bottom minimap
+-- Show or hide built-in UI widgets (Isle top bar, bottom minimap, side workspace strip)
 Quire.config.enable_isle = true
 Quire.config.enable_minimap = true
+Quire.config.enable_ws_strip = true
+
+-- Print layout and focus debug logs to console
+Quire.config.debug = false
 ```
 
 ---
 
 ## 2. Colors and Theme
 
-Borders, the Isle bar, the minimap, the launcher and the Alt-Tab switcher use colors made of four numbers from `0.0` to `1.0` for red, green, blue and alpha:
+Borders, the Isle bar, the workspace strip, the minimap, the launcher and the Alt-Tab switcher use colors made of four numbers from `0.0` to `1.0` for red, green, blue and alpha:
 
 ```lua
 -- Window border colors
@@ -99,7 +112,7 @@ Quire.theme.text_dim     = { 0.55, 0.55, 0.65, 0.80 }
 
 ## 3. Spring Motion
 
-Window movement and workspace switches use spring physics:
+Window movement and workspace switches use spring physics (when `move_easing = "spring"`):
 
 ```lua
 Quire.config.spring = {
@@ -134,38 +147,64 @@ When you hide the scratchpad, focus goes back to the window you were using befor
 
 ## 5. Overview Mode
 
-Overview zooms all columns out to 72% size so you can see your whole workspace at once:
+Overview arranges all columns on the active workspace into a visible layout (72% centered for a single column, or a multi-column grid when two or more columns are open):
 
 ```lua
 Quire.bind("Alt+O", Quire.toggle_overview)
 ```
 
 In Overview mode:
-- Scrolling the mouse wheel moves the view left and right.
-- Focus keys jump between windows and center the view on them.
+- Clicking any window selects it and exits Overview.
+- Focus keys jump between windows.
 - Pressing `Alt+O` again returns to normal view and focuses the selected window.
 
 ---
 
 ## 6. Mouse and Touchpad
 
-QuireTWM supports touchpad gestures and mouse wheel shortcuts:
+QuireTWM supports touchpad gestures, mouse wheel shortcuts, and floating window dragging:
 
-- **Two-finger horizontal swipe**: Scrolls left and right across columns.
+- **Two-finger horizontal swipe**: Scrolls left and right across the ribbon.
 - **Touchpad speed**: Set swipe speed with `Quire.config.trackpad_speed = 1.2`.
 - **Workspace scroll**: Hold `Ctrl` or `Alt+Ctrl` and scroll to switch workspaces.
+- **Move floating window**: Hold `Alt` and drag anywhere inside a floating window with the **Left** mouse button.
+- **Resize floating window**: Hold `Alt` and drag anywhere inside a floating window with the **Right** mouse button.
 
 ---
 
 ## 7. Window Rules
 
-Add app names, window titles or Win32 class names to `Quire.window_rules.float` to keep those windows floating:
+Patterns in window rules are matched **case-insensitively as substrings** against the executable name (`process`), window title (`title`), and Win32 class name (`class`). Prefer specific executable names (like `"explorer.exe"`) over short words (like `"real"` or `"explorer"`), otherwise browser tabs containing those words in their title may also match.
+
+### Floating Rules (`Quire.window_rules.float`)
+
+Matched windows open floating and stay isolated to the workspace they were spawned on:
 
 ```lua
-table.insert(Quire.window_rules.float, "CalculatorApp")
-table.insert(Quire.window_rules.float, "TaskManagerWindow")
-table.insert(Quire.window_rules.float, "Steam")
-table.insert(Quire.window_rules.float, "NVIDIA GeForce Experience")
+Quire.window_rules.float = {
+    "CalculatorApp",
+    "taskmgr.exe",
+    "steam.exe",
+    "explorer.exe"
+}
+```
+
+Or append individually:
+
+```lua
+table.insert(Quire.window_rules.float, "sharex")
+```
+
+### Workspace Rules (`Quire.window_rules.workspaces`)
+
+Automatically assign matching applications to a specific workspace when they open (without stealing focus if you are on another workspace):
+
+```lua
+Quire.window_rules.workspaces = {
+    { pattern = "zen", workspace = 2 },
+    { pattern = "discord.exe", workspace = 3 },
+    { pattern = "spotify.exe", workspace = 4 }
+}
 ```
 
 ---
@@ -196,7 +235,7 @@ Add keybindings with `Quire.bind(keys, callback)`. You can use `Alt`, `Ctrl`, `S
 | `Quire.switch_workspace(id)` | Go to workspace `1` through `9`. |
 | `Quire.cycle_workspace(step)` | Go to the next (`1`) or previous (`-1`) workspace. |
 | `Quire.move_to_workspace(id)` | Send the active window to workspace `1` through `9`. |
-| `Quire.save_session()` | Save open windows and workspaces to a file. |
+| `Quire.save_session()` | Save open windows and workspaces to `session.lua`. |
 | `Quire.restore_session()` | Reopen and place your saved layout. |
 | `Quire.toggle_launcher()` | Open or close the app launcher. |
 | `Quire.reload_config()` | Reload `config.lua`. |
@@ -208,11 +247,14 @@ Add keybindings with `Quire.bind(keys, callback)`. You can use `Alt`, `Ctrl`, `S
 | `wm.spawn(path)` | Start an app or command. |
 | `wm.close_window(hwnd)` | Close a window right away. |
 | `wm.focus_window(hwnd)` | Focus a window. |
+| `wm.get_foreground_window()` | Get the currently focused window handle (`hwnd`). |
 | `wm.get_window_title(hwnd)` | Get a window title. |
 | `wm.get_process_name(hwnd)` | Get an app executable name. |
 | `wm.get_class_name(hwnd)` | Get a Win32 class name. |
+| `wm.get_window_rect(hwnd)` | Get window bounds: `x, y, w, h`. |
 | `wm.get_work_area()` | Get usable screen area: `x, y, w, h`. |
 | `wm.get_screen_size()` | Get full screen size: `w, h`. |
+| `wm.get_monitors()` | Get list of monitors and their geometries. |
 
 ---
 
@@ -240,7 +282,7 @@ Quire.config.close_anim = "scale"
 
 ## 10. Autostart and App Launcher
 
-Run apps automatically when QuireTWM starts with `Quire.autostart`, and list apps for the launcher and tray menu in `Quire.apps`:
+Run apps automatically when QuireTWM starts with `Quire.autostart`, and list apps for the launcher and tray menu in `Quire.apps` (with an optional `badge` label):
 
 ```lua
 Quire.autostart = {
@@ -248,9 +290,10 @@ Quire.autostart = {
 }
 
 Quire.apps = {
-    { name = "Terminal", path = "cmd.exe" },
-    { name = "Explorer", path = "explorer.exe" },
-    { name = "Task Manager", path = "taskmgr.exe" }
+    { name = "Terminal", path = "alacritty.exe", badge = "CMD" },
+    { name = "VS Code", path = "code.exe", badge = "APP" },
+    { name = "Explorer", path = "explorer.exe", badge = "APP" },
+    { name = "Task Manager", path = "taskmgr.exe", badge = "SYS" }
 }
 ```
 
@@ -258,7 +301,11 @@ Quire.apps = {
 
 ## 11. IPC Commands
 
-QuireTWM listens on the named pipe `\\.\pipe\quire`. External scripts and status bars can write plain text commands to it:
+QuireTWM listens on the named pipe `\\.\pipe\quire`. Use the included `quirectl.ps1` script or write plain text commands directly to the pipe:
+
+```powershell
+.\quirectl.ps1 workspace 2
+```
 
 ```powershell
 [System.IO.File]::WriteAllText("\\.\pipe\quire", "workspace 2")
@@ -283,7 +330,7 @@ QuireTWM listens on the named pipe `\\.\pipe\quire`. External scripts and status
 
 ## 12. Lua Hooks
 
-Run your own Lua code when windows open, close, get focus, change workspaces or draw on screen:
+Run your own Lua code when windows open, close or receive focus:
 
 ```lua
 Quire.hooks.on_window_open = function(hwnd, title, class)
@@ -293,20 +340,6 @@ Quire.hooks.on_window_close = function(hwnd)
 end
 
 Quire.hooks.on_window_focus = function(hwnd, title, class)
-end
-
-Quire.hooks.on_workspace_change = function(old_ws, new_ws)
-end
-
--- Return true to skip drawing the default border
-Quire.hooks.on_draw_window_border = function(ctx)
-    return false
-end
-
-Quire.hooks.on_draw_hud = function(ctx)
-end
-
-Quire.hooks.on_post_render = function(now, sw, sh)
 end
 ```
 
@@ -321,15 +354,18 @@ end
 Quire.config.fps_cap = 0
 Quire.config.gaps_in = 8
 Quire.config.gaps_out = 14
+Quire.config.padding = { top = 0, bottom = 0, left = 0, right = 0 }
 Quire.config.rounding = 10
 Quire.config.border_size = 2
 Quire.config.default_column_width = 1.0
 Quire.config.focus_follows_mouse = false
-Quire.config.inactive_opacity = 0.90
+Quire.config.inactive_opacity = 1.0
+Quire.config.monitor_workspaces = true
 Quire.config.smart_gaps = true
 Quire.config.smart_borders = false
 Quire.config.enable_isle = true
 Quire.config.enable_minimap = true
+Quire.config.enable_ws_strip = true
 Quire.config.scratchpad_cmd = "alacritty.exe"
 Quire.config.trackpad_speed = 1.2
 
@@ -347,9 +383,17 @@ Quire.config.close_anim = "scale"
 Quire.config.move_easing = "spring"
 Quire.config.move_duration = 0.28
 
-table.insert(Quire.window_rules.float, "CalculatorApp")
-table.insert(Quire.window_rules.float, "TaskManagerWindow")
-table.insert(Quire.window_rules.float, "Steam")
+Quire.window_rules.float = {
+    "CalculatorApp",
+    "taskmgr.exe",
+    "steam.exe",
+    "explorer.exe"
+}
+
+Quire.window_rules.workspaces = {
+    { pattern = "zen", workspace = 2 },
+    { pattern = "discord.exe", workspace = 3 }
+}
 
 -- Focus
 Quire.bind("Alt+H", function() Quire.focus_direction("left") end)
@@ -388,15 +432,16 @@ Quire.bind("Alt+Shift+Grave", Quire.mark_scratchpad)
 Quire.bind("Alt+Ctrl+H", function() Quire.move_window_to_monitor("left") end)
 Quire.bind("Alt+Ctrl+L", function() Quire.move_window_to_monitor("right") end)
 
--- Session
+-- Session & Config
 Quire.bind("Alt+Shift+S", Quire.save_session)
 Quire.bind("Alt+Shift+R", Quire.restore_session)
+Quire.bind("Alt+Shift+C", Quire.reload_config)
 
 -- Launcher
 Quire.apps = {
-    { name = "Terminal", path = "cmd.exe" },
-    { name = "Explorer", path = "explorer.exe" },
-    { name = "Task Manager", path = "taskmgr.exe" }
+    { name = "Terminal", path = "cmd.exe", badge = "CMD" },
+    { name = "Explorer", path = "explorer.exe", badge = "APP" },
+    { name = "Task Manager", path = "taskmgr.exe", badge = "SYS" }
 }
 
 Quire.bind("Alt+Space", Quire.toggle_launcher)
