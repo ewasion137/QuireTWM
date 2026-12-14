@@ -51,6 +51,8 @@ sol::state *g_lua = nullptr;
 std::recursive_mutex g_lua_mutex;
 Renderer g_renderer;
 HWND g_overlay_hwnd = NULL;
+HWND g_tray_hwnd = NULL;
+static std::atomic<bool> g_tray_menu_open{false};
 namespace fs = std::filesystem;
 std::vector<int> g_registered_hotkeys;
 NOTIFYICONDATAA g_nid = {};
@@ -155,11 +157,12 @@ void UpdateTargetFps() {
 }
 
 void ShowTrayMenu(HWND hwnd) {
+    if (g_tray_menu_open.exchange(true))
+        return;
+
     POINT pt;
     GetCursorPos(&pt);
 
-    // Ставим фокус на скрытый/фиктивный таргет или разрешаем меню обработать
-    // клик мимо
     SetForegroundWindow(hwnd);
 
     HMENU hMenu = CreatePopupMenu();
@@ -168,17 +171,24 @@ void ShowTrayMenu(HWND hwnd) {
     g_tray_apps.clear();
     if (g_lua) {
         std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-        sol::table apps = (*g_lua)["Quire"]["apps"];
-        if (apps.valid()) {
-            for (size_t i = 1; i <= apps.size(); ++i) {
-                sol::table app = apps[i];
-                if (app.valid()) {
-                    std::string name =
-                        app["name"].get_or(std::string("Application"));
-                    std::string path = app["path"].get_or(std::string(""));
-                    g_tray_apps.push_back({name, path});
-                    AppendMenuA(hSubMenu, MF_STRING, ID_TRAY_APP_BASE + i - 1,
-                                name.c_str());
+        sol::object quire_obj = (*g_lua)["Quire"];
+        if (quire_obj.is<sol::table>()) {
+            sol::table quire = quire_obj.as<sol::table>();
+            sol::object apps_obj = quire["apps"];
+            if (apps_obj.is<sol::table>()) {
+                sol::table apps = apps_obj.as<sol::table>();
+                for (size_t i = 1; i <= apps.size(); ++i) {
+                    sol::object item_obj = apps[i];
+                    if (item_obj.is<sol::table>()) {
+                        sol::table app = item_obj.as<sol::table>();
+                        std::string name =
+                            app["name"].get_or(std::string("Application"));
+                        std::string path = app["path"].get_or(std::string(""));
+                        g_tray_apps.push_back({name, path});
+                        AppendMenuA(hSubMenu, MF_STRING,
+                                    ID_TRAY_APP_BASE + static_cast<int>(i) - 1,
+                                    name.c_str());
+                    }
                 }
             }
         }
@@ -202,12 +212,14 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuA(hMenu, MF_STRING, ID_TRAY_EXIT,
                 "Quit QuireTWM (Restore Windows)");
 
-    // TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD
-    int cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y,
-                             0, hwnd, NULL);
+    int cmd =
+        TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                       pt.x, pt.y, 0, hwnd, NULL);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
 
     DestroyMenu(hSubMenu);
     DestroyMenu(hMenu);
+    g_tray_menu_open = false;
 
     if (cmd == ID_TRAY_EXIT) {
         CallLuaExitCleanup();
@@ -221,10 +233,12 @@ void ShowTrayMenu(HWND hwnd) {
             ShellExecuteA(NULL, "open", cfg.c_str(), NULL, NULL, SW_SHOWNORMAL);
         }
     } else if (cmd == ID_TRAY_RELOAD_CONFIG) {
-        PostMessageA(hwnd, WM_QUIRE_RELOAD, 0, 0);
+        if (g_overlay_hwnd && IsWindow(g_overlay_hwnd)) {
+            PostMessageA(g_overlay_hwnd, WM_QUIRE_RELOAD, 0, 0);
+        }
     } else if (cmd >= ID_TRAY_APP_BASE &&
                cmd < ID_TRAY_APP_BASE + static_cast<int>(g_tray_apps.size())) {
-        size_t idx = cmd - ID_TRAY_APP_BASE;
+        size_t idx = static_cast<size_t>(cmd - ID_TRAY_APP_BASE);
         ShellExecuteA(NULL, "open", g_tray_apps[idx].path.c_str(), NULL, NULL,
                       SW_SHOWNORMAL);
     } else if (cmd == ID_TRAY_SAVE_SESSION) {
@@ -242,6 +256,17 @@ void ShowTrayMenu(HWND hwnd) {
                 fn();
         }
     }
+}
+
+LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                             LPARAM lParam) {
+    if (msg == WM_QUIRE_TRAY) {
+        if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
+            ShowTrayMenu(hwnd);
+        }
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
 LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
@@ -360,6 +385,9 @@ struct FloatDragState {
 static FloatDragState g_drag;
 
 static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode != HC_ACTION || !g_lua || g_tray_menu_open.load()) {
+        return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
+    }
 
     if (nCode != HC_ACTION || !g_lua) {
         return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
@@ -474,6 +502,10 @@ static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
 
 static LRESULT CALLBACK InputKeyboardProc(int nCode, WPARAM wParam,
                                           LPARAM lParam) {
+    if (nCode != HC_ACTION || !g_input_capture || !g_lua ||
+        g_tray_menu_open.load()) {
+        return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
+    }
     if (nCode != HC_ACTION || !g_input_capture || !g_lua) {
         return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
     }
@@ -1627,8 +1659,18 @@ int main() {
         SetWindowPos(overlay_hwnd, HWND_TOPMOST, vx, vy, vw, vh,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
+        WNDCLASSEXA tray_wc = {
+            sizeof(WNDCLASSEXA),   0,    TrayWndProc, 0,    0,
+            GetModuleHandle(NULL), NULL, NULL,        NULL, NULL,
+            "QuireTray",           NULL};
+        RegisterClassExA(&tray_wc);
+
+        g_tray_hwnd =
+            CreateWindowExA(0, "QuireTray", "QuireTray", WS_POPUP, 0, 0, 0, 0,
+                            NULL, NULL, tray_wc.hInstance, NULL);
+
         g_nid.cbSize = sizeof(NOTIFYICONDATAA);
-        g_nid.hWnd = overlay_hwnd;
+        g_nid.hWnd = g_tray_hwnd;
         g_nid.uID = 1;
         g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_QUIRE_TRAY;
@@ -1920,6 +1962,12 @@ int main() {
 
         CleanupAltTabHook();
         RestoreAllWindows();
+
+        if (g_tray_hwnd && IsWindow(g_tray_hwnd)) {
+            DestroyWindow(g_tray_hwnd);
+            g_tray_hwnd = NULL;
+        }
+        UnregisterClassA("QuireTray", tray_wc.hInstance);
 
         if (g_overlay_hwnd && IsWindow(g_overlay_hwnd)) {
             DestroyWindow(g_overlay_hwnd);
