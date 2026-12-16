@@ -23,11 +23,14 @@
 #include "../include/isle.hpp"
 #include "../include/renderer.hpp"
 #include <chrono>
+#include <cstdarg>
+#include <cstdio>
 #include <dwmapi.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <share.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <string>
@@ -70,6 +73,48 @@ static bool g_input_capture = false;
 
 static uint64_t g_perf_move_calls = 0;
 static uint64_t g_perf_move_us = 0;
+
+#ifndef NDEBUG
+static FILE *g_debug_log = nullptr;
+static std::mutex g_debug_log_mutex;
+static HWND g_slow_move_hwnd = nullptr;
+static double g_slow_move_ms = 0.0;
+
+static void DebugLog(const char *fmt, ...) {
+    if (!g_debug_log)
+        return;
+    std::lock_guard<std::mutex> lock(g_debug_log_mutex);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(g_debug_log, "[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute,
+            st.wSecond, st.wMilliseconds);
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(g_debug_log, fmt, args);
+    va_end(args);
+    fputc('\n', g_debug_log);
+}
+
+static void LaunchDebugWatchdog(const std::string &exe_dir,
+                                const std::string &log_path) {
+    std::string wd_exe = exe_dir + "\\debug_watchdog.exe";
+    std::string cmd = "\"" + wd_exe + "\" " +
+                      std::to_string(GetCurrentProcessId()) + " \"" + log_path +
+                      "\"";
+    STARTUPINFOA si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessA(wd_exe.c_str(), cmd.data(), NULL, NULL, FALSE,
+                       CREATE_NO_WINDOW, NULL, exe_dir.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        DebugLog("[WATCHDOG] Failed to start debug_watchdog.exe (err=%lu)",
+                 GetLastError());
+    }
+}
+#else
+#define DebugLog(...) ((void)0)
+#endif
 
 struct AppMenuItem {
     std::string name;
@@ -877,13 +922,27 @@ void CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd,
     }
 
     if (g_lua) {
+        auto ev_t0 = std::chrono::steady_clock::now();
         std::string title = GetWindowTextUtf8(hwnd);
-        std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-        sol::protected_function dispatcher =
-            (*g_lua)["Quire"]["dispatch_event"];
-        if (dispatcher.valid()) {
-            dispatcher(event, reinterpret_cast<size_t>(hwnd), title);
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+            sol::protected_function dispatcher =
+                (*g_lua)["Quire"]["dispatch_event"];
+            if (dispatcher.valid()) {
+                dispatcher(event, reinterpret_cast<size_t>(hwnd), title);
+            }
         }
+#ifndef NDEBUG
+        double ev_ms = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - ev_t0)
+                           .count();
+        if (ev_ms > 2.5) {
+            char cls[64] = {0};
+            GetClassNameA(hwnd, cls, sizeof(cls));
+            DebugLog("[SLOW_WINEVENT] event=0x%lX dt=%.2fms cls=%s title=%s",
+                     event, ev_ms, cls, title.c_str());
+        }
+#endif
     }
 }
 
@@ -931,6 +990,15 @@ int main() {
         });
 
         auto wm = lua.create_named_table("wm");
+#ifndef NDEBUG
+        wm.set_function("debug_log", [](const std::string &msg) {
+            DebugLog("%s", msg.c_str());
+            if (g_debug_log)
+                fflush(g_debug_log);
+        });
+#else
+        wm.set_function("debug_log", [](const std::string &) {});
+#endif
 
         Isle::Initialize();
         Isle::RegisterLuaBindings(&lua);
@@ -1263,7 +1331,6 @@ int main() {
                 return;
 
             auto move_t0 = std::chrono::steady_clock::now();
-            g_perf_move_calls++;
 
             TrackManagedWindow(handle);
 
@@ -1274,6 +1341,7 @@ int main() {
                 ShowWindow(handle, SW_RESTORE);
 
             if (x < -10000.0) {
+                g_perf_move_calls++;
                 SetWindowPos(handle, HWND_NOTOPMOST, -20000, -20000, 0, 0,
                              SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                 return;
@@ -1318,7 +1386,7 @@ int main() {
             int final_w = static_cast<int>(w) + lm + rm;
             int final_h = static_cast<int>(h) + tm + bm;
 
-            UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_DEFERERASE;
+            UINT flags = SWP_NOACTIVATE | SWP_DEFERERASE;
             if (IsHungAppWindow(handle))
                 flags |= SWP_ASYNCWINDOWPOS;
             bool same_zorder = (wants_topmost == is_currently_topmost);
@@ -1329,6 +1397,8 @@ int main() {
                               std::abs(cur_h - static_cast<int>(h)) <= 1);
             if (same_size)
                 flags |= SWP_NOSIZE;
+            else
+                flags |= SWP_NOCOPYBITS;
 
             bool same_pos = (std::abs(cur_x - static_cast<int>(x)) <= 1 &&
                              std::abs(cur_y - static_cast<int>(y)) <= 1);
@@ -1336,14 +1406,22 @@ int main() {
                 flags |= SWP_NOMOVE;
 
             if (!same_zorder || !same_size || !same_pos) {
+                g_perf_move_calls++;
                 SetWindowPos(handle, insertAfter, final_x, final_y, final_w,
                              final_h, flags);
+                auto move_dt_us = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - move_t0)
+                        .count());
+                g_perf_move_us += move_dt_us;
+#ifndef NDEBUG
+                double single_ms = static_cast<double>(move_dt_us) / 1000.0;
+                if (single_ms > g_slow_move_ms) {
+                    g_slow_move_ms = single_ms;
+                    g_slow_move_hwnd = handle;
+                }
+#endif
             }
-
-            g_perf_move_us += static_cast<uint64_t>(
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - move_t0)
-                    .count());
         });
 
         wm.set_function("move_to_monitor", [](size_t hwnd_val, int dir) {
@@ -1688,6 +1766,16 @@ int main() {
         GetModuleFileNameA(NULL, buffer, MAX_PATH);
         std::string path(buffer);
         std::string exe_dir = path.substr(0, path.find_last_of("\\/"));
+#ifndef NDEBUG
+        std::string dbg_log_path = exe_dir + "\\quire_debug.log";
+        g_debug_log = _fsopen(dbg_log_path.c_str(), "w", _SH_DENYNO);
+        if (g_debug_log) {
+            DebugLog("=== QuireTWM Debug Log Started (PID=%lu) ===",
+                     GetCurrentProcessId());
+            fflush(g_debug_log);
+            LaunchDebugWatchdog(exe_dir, dbg_log_path);
+        }
+#endif
         std::string script_path = exe_dir + "\\scripts\\main.lua";
 
         std::cout << "Quire: Loading core engine from " << script_path
@@ -1738,14 +1826,20 @@ int main() {
         MSG msg;
         using clock = std::chrono::steady_clock;
         auto next_frame = clock::now();
-        uint64_t tick_id = 0;
-        double last_wait_ms = 0.0;
-        DWORD last_wait_res = 0;
+        auto last_render_time = clock::now();
+        auto fps_win_start = clock::now();
+        int fps_frames = 0;
+        double fps_worst_dt = 0.0;
+        bool woke_by_vblank = false;
 
         while (g_running) {
-            tick_id++;
             g_perf_move_calls = 0;
             g_perf_move_us = 0;
+#ifndef NDEBUG
+            g_slow_move_ms = 0.0;
+            g_slow_move_hwnd = nullptr;
+            auto t_pump0 = clock::now();
+#endif
             while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) {
                     g_running = false;
@@ -1864,16 +1958,28 @@ int main() {
                 }
             }
 
+#ifndef NDEBUG
+            double pump_ms = std::chrono::duration<double, std::milli>(
+                                 clock::now() - t_pump0)
+                                 .count();
+#endif
+
             bool overlay_vis = IsWindowVisible(g_overlay_hwnd) != FALSE;
             bool vblank_ready =
-                vblank_event &&
-                (WaitForSingleObject(vblank_event, 0) == WAIT_OBJECT_0);
+                woke_by_vblank ||
+                (vblank_event &&
+                 (WaitForSingleObject(vblank_event, 0) == WAIT_OBJECT_0));
+            woke_by_vblank = false;
 
             int fps = g_target_fps > 0 ? g_target_fps : 144;
             auto frame_duration = std::chrono::nanoseconds(1000000000LL / fps);
             auto now = clock::now();
 
             if (vblank_ready || now >= next_frame) {
+                double frame_dt_ms = std::chrono::duration<double, std::milli>(
+                                         now - last_render_time)
+                                         .count();
+                last_render_time = now;
                 next_frame = now + frame_duration;
 
                 double lua_ms = 0.0;
@@ -1904,29 +2010,70 @@ int main() {
                                         s_last_err = clock::now();
                                         std::cerr << "[Quire Render Error]: "
                                                   << msg_err << std::endl;
+                                        DebugLog("[LUA_ERR] %s",
+                                                 msg_err.c_str());
                                     }
                                 }
                             }
                         }
                     }
-                    auto t_lua1 = clock::now();
-                    lua_ms = std::chrono::duration<double, std::milli>(t_lua1 -
-                                                                       t_lua0)
+                    lua_ms = std::chrono::duration<double, std::milli>(
+                                 clock::now() - t_lua0)
                                  .count();
 
                     auto t_pres0 = clock::now();
                     g_renderer.end_draw();
-                    auto t_pres1 = clock::now();
                     present_ms = std::chrono::duration<double, std::milli>(
-                                     t_pres1 - t_pres0)
+                                     clock::now() - t_pres0)
                                      .count();
                 }
+
+#ifndef NDEBUG
+                fps_frames++;
+                if (frame_dt_ms > fps_worst_dt)
+                    fps_worst_dt = frame_dt_ms;
+
+                double expected_ms = 1000.0 / static_cast<double>(fps);
+                bool is_spike = (frame_dt_ms > expected_ms * 1.85) ||
+                                (pump_ms > 8.0) || (lua_ms > 6.0) ||
+                                (present_ms > 6.0);
+                if (is_spike && g_perf_move_calls > 0) {
+                    char slow_cls[64] = "-";
+                    if (g_slow_move_hwnd && IsWindow(g_slow_move_hwnd)) {
+                        GetClassNameA(g_slow_move_hwnd, slow_cls,
+                                      sizeof(slow_cls));
+                    }
+                    DebugLog("[FRAME_SPIKE] dt=%.2fms (target=%.2fms) "
+                             "pump=%.2fms lua=%.2fms present=%.2fms "
+                             "moves=%llu move_ms=%.2fms slowest=%s(%.2fms)",
+                             frame_dt_ms, expected_ms, pump_ms, lua_ms,
+                             present_ms, g_perf_move_calls,
+                             static_cast<double>(g_perf_move_us) / 1000.0,
+                             slow_cls, g_slow_move_ms);
+                }
+
+                double win_sec =
+                    std::chrono::duration<double>(now - fps_win_start).count();
+                if (win_sec >= 1.0) {
+                    double real_fps = static_cast<double>(fps_frames) / win_sec;
+                    if (real_fps < static_cast<double>(fps) * 0.85) {
+                        DebugLog("[FPS_DROP] real_fps=%.1f target=%d "
+                                 "worst_dt=%.2fms",
+                                 real_fps, fps, fps_worst_dt);
+                    }
+                    if (g_debug_log)
+                        fflush(g_debug_log);
+                    fps_frames = 0;
+                    fps_worst_dt = 0.0;
+                    fps_win_start = now;
+                }
+#endif
             }
 
-            auto t_w0 = clock::now();
             if (vblank_event) {
-                last_wait_res = MsgWaitForMultipleObjectsEx(
+                DWORD wait_res = MsgWaitForMultipleObjectsEx(
                     1, &vblank_event, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                woke_by_vblank = (wait_res == WAIT_OBJECT_0);
             } else {
                 now = clock::now();
                 if (now < next_frame) {
@@ -1936,13 +2083,10 @@ int main() {
                             .count();
                     DWORD wait_ms =
                         (diff_ms > 0) ? static_cast<DWORD>(diff_ms) : 1;
-                    last_wait_res = MsgWaitForMultipleObjects(
-                        0, NULL, FALSE, wait_ms, QS_ALLINPUT);
+                    MsgWaitForMultipleObjects(0, NULL, FALSE, wait_ms,
+                                              QS_ALLINPUT);
                 }
             }
-            last_wait_ms =
-                std::chrono::duration<double, std::milli>(clock::now() - t_w0)
-                    .count();
         }
 
         {

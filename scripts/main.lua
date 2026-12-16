@@ -33,12 +33,12 @@ Quire.theme = {
     rounding = 10,
     border_size = 2,
     font_family = "Segoe UI Variable",
-    bg_color = {0.05, 0.05, 0.08, 0.92},
-    border_color = {0.19, 0.20, 0.27, 0.60},
-    active_border_color = {0.54, 0.71, 0.98, 1.00},
-    accent_color = {0.54, 0.71, 0.98, 1.00},
-    text_color = {0.90, 0.90, 0.95, 1.00},
-    text_dim = {0.55, 0.55, 0.65, 0.80}
+    bg_color = { 0.05, 0.05, 0.08, 0.92 },
+    border_color = { 0.19, 0.20, 0.27, 0.60 },
+    active_border_color = { 0.54, 0.71, 0.98, 1.00 },
+    accent_color = { 0.54, 0.71, 0.98, 1.00 },
+    text_color = { 0.90, 0.90, 0.95, 1.00 },
+    text_dim = { 0.55, 0.55, 0.65, 0.80 }
 }
 
 falsebfw = "falsebfw"
@@ -201,7 +201,7 @@ local function refresh_monitors()
     end
     local wx, wy, ww, wh = wm.get_work_area()
     local sw, sh = wm.get_screen_size()
-    Quire.monitors = {{
+    Quire.monitors = { {
         id = 1,
         x = 0,
         y = 0,
@@ -212,7 +212,7 @@ local function refresh_monitors()
         ww = ww,
         wh = wh,
         is_primary = true
-    }}
+    } }
     if not Quire.mon_states[1] then
         Quire.mon_states[1] = {
             current_workspace = 1,
@@ -348,8 +348,8 @@ local function solve_spring(curr, vel, target, stiffness, damping, mass, dt)
     end
 end
 
-local ignored_classes = {"WorkerW", "Progman", "Shell_TrayWnd", "QuireOverlay", "Chrome_ChildWin_Templ", "GhostWindow",
-                         "DesktopWindowXamlSource", "MSCTFIME UI", "IME", "CicMarshalWnd"}
+local ignored_classes = { "WorkerW", "Progman", "Shell_TrayWnd", "QuireOverlay", "Chrome_ChildWin_Templ", "GhostWindow",
+    "DesktopWindowXamlSource", "MSCTFIME UI", "IME", "CicMarshalWnd" }
 
 function Quire.is_managed(hwnd)
     if Quire.floating_windows[hwnd] or Quire.scratchpad_hwnd == hwnd then
@@ -414,7 +414,7 @@ local function apply_rules(hwnd, title, class, keep_pos)
 
             local rx, ry, rw, rh = wm.get_window_rect(hwnd)
             if rx and rx > -10000 and rw > 50 then
-                Quire.floating_rects[hwnd] = {rx, ry, rw, rh}
+                Quire.floating_rects[hwnd] = { rx, ry, rw, rh }
                 if keep_pos then
                     return true
                 end
@@ -426,7 +426,7 @@ local function apply_rules(hwnd, title, class, keep_pos)
             local fx = mon.wx + math.floor((mon.ww - fw) / 2)
             local fy = mon.wy + math.floor((mon.wh - fh) / 2)
 
-            Quire.floating_rects[hwnd] = {fx, fy, fw, fh}
+            Quire.floating_rects[hwnd] = { fx, fy, fw, fh }
             wm.move_window(hwnd, fx, fy, fw, fh, true)
             return true
         end
@@ -440,7 +440,7 @@ function Quire.on_float_drag_end(hwnd)
     if Quire.floating_windows[hwnd] and wm.is_window(hwnd) then
         local rx, ry, rw, rh = wm.get_window_rect(hwnd)
         if rx then
-            Quire.floating_rects[hwnd] = {rx, ry, rw, rh}
+            Quire.floating_rects[hwnd] = { rx, ry, rw, rh }
         end
     end
 end
@@ -523,7 +523,7 @@ function Quire.update_opacities()
                         apply(hwnd, Quire.fullscreen_windows[hwnd] and 1.0 or clamped_sec)
                     else
                         local is_active = (hwnd == mon_active_hwnd) or Quire.fullscreen_windows[hwnd] or
-                                              (win_count <= 1)
+                            (win_count <= 1)
                         apply(hwnd, is_active and 1.0 or cfg_op)
                     end
                 end
@@ -710,8 +710,8 @@ end
 function Quire.mark_scratchpad()
     local fg = wm.get_foreground_window()
     local focused = (fg and fg ~= 0 and
-                        (fg == Quire.scratchpad_hwnd or Quire.find_window_pos(fg) or Quire.floating_windows[fg])) and fg or
-                        Quire.focused_window
+            (fg == Quire.scratchpad_hwnd or Quire.find_window_pos(fg) or Quire.floating_windows[fg])) and fg or
+        Quire.focused_window
     if not focused then
         return
     end
@@ -745,7 +745,7 @@ function Quire.mark_scratchpad()
         }
         table.insert(ws.columns, {
             width = Quire.config.default_column_width,
-            windows = {focused}
+            windows = { focused }
         })
         Quire.window_ws[focused] = ms.current_workspace
         Quire.window_mon[focused] = mon_id
@@ -803,7 +803,7 @@ local function serialize_table(val, indent)
         local parts = {}
         for k, v in pairs(val) do
             local key_str = (type(k) == "string" and k:match("^[%a_][%w_]*$")) and k or
-                                ("[" .. serialize_table(k) .. "]")
+                ("[" .. serialize_table(k) .. "]")
             table.insert(parts, indent .. "  " .. key_str .. " = " .. serialize_table(v, indent .. "  "))
         end
         return "{\n" .. table.concat(parts, ",\n") .. "\n" .. indent .. "}"
@@ -1243,8 +1243,6 @@ function Quire.switch_workspace(target_ws, opt_mon_id)
     end
 end
 
-
-
 function Quire.cycle_column_preset()
     local _, _, ws, _, mon_id = Quire.find_window_pos(Quire.focused_window)
     if not ws then
@@ -1453,7 +1451,7 @@ park_inactive_workspaces = function()
                 end
             else
                 if rx and rx > -10000 and rw > 50 and not is_min then
-                    Quire.floating_rects[hwnd] = {rx, ry, rw, rh}
+                    Quire.floating_rects[hwnd] = { rx, ry, rw, rh }
                 end
                 wm.cloak_window(hwnd, true)
             end
@@ -1485,7 +1483,7 @@ function Quire.move_to_workspace(target_ws)
     local dest_ws = get_ws(target_ws, mon_id)
     table.insert(dest_ws.columns, {
         width = col_w,
-        windows = {focused}
+        windows = { focused }
     })
     Quire.window_ws[focused] = target_ws
 
@@ -1546,7 +1544,7 @@ function Quire.move_window_to_monitor(dir)
     local insert_pos = (dir == "left") and (#dst_ws.columns + 1) or 1
     table.insert(dst_ws.columns, insert_pos, {
         width = col_w,
-        windows = {focused}
+        windows = { focused }
     })
     Quire.window_ws[focused] = dst_ms.current_workspace
     Quire.window_mon[focused] = dst_mon_id
@@ -1659,7 +1657,7 @@ function Quire.move_column(dir)
             local insert_pos = (dir == "left") and (#dst_ws.columns + 1) or 1
             table.insert(dst_ws.columns, insert_pos, {
                 width = col_w,
-                windows = {focused}
+                windows = { focused }
             })
             Quire.window_ws[focused] = dst_ms.current_workspace
             Quire.window_mon[focused] = dst_mon_id
@@ -1725,8 +1723,8 @@ end
 function Quire.toggle_floating()
     local fg = wm.get_foreground_window()
     local focused = (fg and fg ~= 0 and
-                        (fg == Quire.scratchpad_hwnd or Quire.find_window_pos(fg) or Quire.floating_windows[fg])) and fg or
-                        Quire.focused_window
+            (fg == Quire.scratchpad_hwnd or Quire.find_window_pos(fg) or Quire.floating_windows[fg])) and fg or
+        Quire.focused_window
     if not focused then
         return
     end
@@ -1763,7 +1761,7 @@ function Quire.toggle_floating()
 
         table.insert(ws.columns, {
             width = Quire.config.default_column_width,
-            windows = {focused}
+            windows = { focused }
         })
         Quire.window_ws[focused] = ms.current_workspace
         Quire.window_mon[focused] = mon_id
@@ -1794,7 +1792,7 @@ function Quire.toggle_floating()
         local fx = mon.wx + math.floor((mon.ww - fw) / 2)
         local fy = mon.wy + math.floor((mon.wh - fh) / 2)
 
-        Quire.floating_rects[focused] = {fx, fy, fw, fh}
+        Quire.floating_rects[focused] = { fx, fy, fw, fh }
         wm.move_window(focused, fx, fy, fw, fh, true)
         if wm.set_topmost then
             wm.set_topmost(focused, true)
@@ -2036,64 +2034,16 @@ end
 
 local last_render_time = get_wall_time()
 
-local function draw_hud(sw, sh, dt)
-    if hud_timer > 0 then
-        hud_timer = hud_timer - dt
-        hud_alpha = math.min(1.0, hud_alpha + dt * 6.0)
-    else
-        hud_alpha = math.max(0.0, hud_alpha - dt * 3.0)
-    end
-
-    if hud_alpha < 0.01 then
-        return
-    end
-
-    local wx, wy, ww, wh = wm.get_work_area()
-    local ws = get_ws(Quire.current_workspace)
-    local cur_col_idx = 1
-    local cur_ratio = 1.0
-
-    if Quire.focused_window then
-        local c, _, win_ws = Quire.find_window_pos(Quire.focused_window)
-        if c and win_ws == ws and ws.columns and ws.columns[c] then
-            cur_col_idx = c
-            cur_ratio = ws.columns[c].width or 1.0
-        end
-    end
-
-    if not ws.columns or #ws.columns == 0 then
-        cur_col_idx = 0
-        cur_ratio = 1.0
-    else
-        cur_col_idx = math.max(1, math.min(#ws.columns, cur_col_idx))
-        if ws.columns[cur_col_idx] and ws.columns[cur_col_idx].width then
-            cur_ratio = ws.columns[cur_col_idx].width
-        end
-    end
-
-    local dots = {}
-    if ws.columns then
-        for i = 1, #ws.columns do
-            table.insert(dots, (i == cur_col_idx) and "[*]" or "[ ]")
-        end
-    end
-    local ribbon_str = (#dots > 0) and table.concat(dots, " ") or "EMPTY"
-    local pct_str = math.floor(cur_ratio * 100) .. "%"
-    local hud_text = string.format("WS %d  |  %s  |  %s", Quire.current_workspace, ribbon_str, pct_str)
-
-    local font = Quire.theme.font_family
-    local tw = ui.measure_text(hud_text, 11, font)
-    local pw = tw + 32
-    local ph = 30
-    local px = wx + math.floor((ww - pw) / 2)
-    local py = wy + wh - ph - 16
-
-    ui.fill_rounded_rect(px, py, pw, ph, 15, 0.04, 0.04, 0.06, 0.85 * hud_alpha)
-    ui.draw_rounded_rect(px, py, pw, ph, 15, 0.54, 0.71, 0.98, 0.40 * hud_alpha, 1.0)
-    ui.draw_text(hud_text, px + 16, py + 7, 11, 0.90, 0.92, 0.96, hud_alpha, font)
-end
+local anim_dbg = {
+    active = false,
+    start_t = 0.0,
+    frames = 0,
+    max_dt = 0.0,
+    last_t = 0.0
+}
 
 Quire.on_render_overlay = function()
+    local any_anim_active = false
     local now = get_wall_time()
     local dt = math.max(0.001, math.min(now - last_render_time, 0.05))
     last_render_time = now
@@ -2140,7 +2090,9 @@ Quire.on_render_overlay = function()
         local ms = get_mon_state(mon_id)
         local wx, wy, ww, wh = mon.wx, mon.wy, mon.ww, mon.wh
         local is_touch_scrolling = now < (ms.scroll_active_until or 0.0)
-
+        if ms.animating_ws or math.abs(ms.camera_x - ms.camera_target_x) > 0.5 or math.abs(ms.camera_y) > 0.5 then
+            any_anim_active = true
+        end
         if is_touch_scrolling or not ease_fn or easing_name == "spring" then
             ms.camera_x, ms.camera_vx = solve_spring(ms.camera_x, ms.camera_vx, ms.camera_target_x, sp.stiffness,
                 sp.damping, sp.mass, dt)
@@ -2273,6 +2225,7 @@ Quire.on_render_overlay = function()
                             local changed =
                                 (curr.ax ~= final_x or curr.ay ~= final_y or curr.aw ~= final_w or curr.ah ~= final_h)
                             if changed or curr.needs_sync then
+                                any_anim_active = true
                                 wm.move_window(hwnd, final_x, final_y, final_w, final_h)
                                 curr.ax, curr.ay, curr.aw, curr.ah = final_x, final_y, final_w, final_h
                                 curr.needs_sync = false
@@ -2305,7 +2258,7 @@ Quire.on_render_overlay = function()
         if not fg_covers_mon then
             ui.push_clip(wx, wy, ww, wh)
             local is_smart = cfg.smart_gaps and (#ws.columns == 1 and #ws.columns[1].windows == 1) and
-                                 not Quire.overview_active
+                not Quire.overview_active
             local win_rounding = is_smart and 0 or math.floor(cfg.rounding * Quire.overview_zoom)
             local border_thickness = (is_smart and cfg.smart_borders) and 0 or cfg.border_size
 
@@ -2376,6 +2329,35 @@ Quire.on_render_overlay = function()
 
     alttab.draw()
     launcher.draw(1.0)
+    if wm.debug_log then
+        if any_anim_active then
+            if not anim_dbg.active then
+                anim_dbg.active = true
+                anim_dbg.start_t = now
+                anim_dbg.last_t = now
+                anim_dbg.frames = 1
+                anim_dbg.max_dt = 0.0
+                wm.debug_log(string.format("[ANIM_START] ws=%d cam_x=%.1f->%.1f",
+                    Quire.current_workspace,
+                    get_mon_state(Quire.active_monitor).camera_x,
+                    get_mon_state(Quire.active_monitor).camera_target_x))
+            else
+                local real_dt = now - anim_dbg.last_t
+                anim_dbg.last_t = now
+                anim_dbg.frames = anim_dbg.frames + 1
+                if real_dt > anim_dbg.max_dt then
+                    anim_dbg.max_dt = real_dt
+                end
+            end
+        elseif anim_dbg.active then
+            local total_t = math.max(0.001, now - anim_dbg.start_t)
+            local avg_fps = anim_dbg.frames / total_t
+            local min_fps = (anim_dbg.max_dt > 0.0) and (1.0 / anim_dbg.max_dt) or avg_fps
+            wm.debug_log(string.format("[ANIM_END] dur=%.3fs frames=%d avg_fps=%.1f min_fps=%.1f max_dt=%.2fms",
+                total_t, anim_dbg.frames, avg_fps, min_fps, anim_dbg.max_dt * 1000.0))
+            anim_dbg.active = false
+        end
+    end
 end
 
 Quire.on_alttab_action = function(action_type)
@@ -2423,7 +2405,7 @@ local function recheck_tiled_windows()
                 local fh = math.floor(mon.wh * 0.70)
                 local fx = mon.wx + math.floor((mon.ww - fw) / 2)
                 local fy = mon.wy + math.floor((mon.wh - fh) / 2)
-                Quire.floating_rects[hwnd] = {fx, fy, fw, fh}
+                Quire.floating_rects[hwnd] = { fx, fy, fw, fh }
                 wm.move_window(hwnd, fx, fy, fw, fh, true)
             end
         end
@@ -2790,7 +2772,7 @@ for _, hwnd in ipairs(existing) do
             local ws = get_ws(1, mid)
             table.insert(ws.columns, {
                 width = Quire.config.default_column_width,
-                windows = {hwnd}
+                windows = { hwnd }
             })
             Quire.window_ws[hwnd] = 1
             Quire.window_mon[hwnd] = mid
