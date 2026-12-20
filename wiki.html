@@ -1,0 +1,1761 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>QuireTWM Wiki - Configuration, Hooks &amp; API</title>
+        <link rel="icon" type="image/png" href="assets/Quire.png" />
+        <link rel="stylesheet" href="wiki.css" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap"
+            rel="stylesheet"
+        />
+    </head>
+    <body>
+        <header class="top-nav">
+            <div class="nav-inner">
+                <div class="brand">
+                    <a href="index.html" class="brand-link">
+                        <img src="assets/Quire.png" alt="" class="brand-logo" />
+                        <span class="brand-name">QUIRETWM</span>
+                    </a>
+                    <span class="version-tag">wiki</span>
+                </div>
+
+                <nav class="nav-menu">
+                    <a href="index.html" class="nav-link">Home</a>
+                    <a href="wiki.html" class="nav-link is-active">Wiki</a>
+                    <a href="configgen.html" class="nav-link">Config Tool</a>
+                </nav>
+
+                <div class="nav-cta">
+                    <a
+                        href="https://github.com/ewasion137/QuireTWM"
+                        target="_blank"
+                        rel="noopener"
+                        class="link-muted"
+                        >Source</a
+                    >
+                    <a
+                        href="https://github.com/ewasion137/QuireTWM/releases/latest"
+                        class="action-btn"
+                        >Download</a
+                    >
+                </div>
+            </div>
+        </header>
+
+        <div class="wiki-shell">
+            <aside class="wiki-sidebar">
+                <div class="sidebar-search">
+                    <input
+                        type="text"
+                        id="wiki-search"
+                        placeholder="Filter API, hooks, config..."
+                        autocomplete="off"
+                    />
+                    <span class="search-hint">/</span>
+                </div>
+
+                <nav class="sidebar-nav" id="sidebar-nav">
+                    <div class="nav-group">
+                        <div class="nav-group-title">Getting Started</div>
+                        <a href="#overview" class="side-link is-active"
+                            >01. Overview &amp; Files</a
+                        >
+                        <a href="#config" class="side-link"
+                            >02. Quire.config &amp; Theme</a
+                        >
+                        <a href="#rules" class="side-link"
+                            >03. Binds, Rules &amp; Apps</a
+                        >
+                        <a href="#animations" class="side-link"
+                            >04. Easing &amp; Effects</a
+                        >
+                    </div>
+
+                    <div class="nav-group">
+                        <div class="nav-group-title">Scripting &amp; UI</div>
+                        <a href="#hooks" class="side-link"
+                            >05. Hooks &amp; Custom UI</a
+                        >
+                        <a href="#ui-api" class="side-link"
+                            >06. Direct2D UI (ui.*)</a
+                        >
+                        <a href="#custom-bar" class="side-link"
+                            >07. Custom Bar Example</a
+                        >
+                    </div>
+
+                    <div class="nav-group">
+                        <div class="nav-group-title">Engine Reference</div>
+                        <a href="#quire-api" class="side-link"
+                            >08. Tiling API (Quire.*)</a
+                        >
+                        <a href="#wm-api" class="side-link"
+                            >09. Win32 &amp; System (wm.*)</a
+                        >
+                        <a href="#ipc" class="side-link"
+                            >10. IPC &amp; quirectl.ps1</a
+                        >
+                    </div>
+                </nav>
+            </aside>
+
+            <main class="wiki-content" id="wiki-content">
+                <div class="wiki-hero">
+                    <div class="wiki-breadcrumb">docs / lua-5.4 / direct2d</div>
+                    <h1>QuireTWM Reference</h1>
+                    <p>
+                        Complete reference for configuring QuireTWM, controlling
+                        windows through IPC, and building custom Direct2D
+                        widgets in Lua.
+                    </p>
+                </div>
+
+                <section id="overview" class="wiki-section">
+                    <h2>01. Overview &amp; Files</h2>
+                    <p>
+                        QuireTWM embeds Lua 5.4 directly inside the
+                        Win32/Direct2D process. Configuration lives in your user
+                        profile and hot-reloads automatically via
+                        <code>ReadDirectoryChangesW</code> whenever the file is
+                        saved.
+                    </p>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Path</th>
+                                    <th>Purpose</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >%USERPROFILE%\.quire\config.lua</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Main user configuration: settings,
+                                        theme, rules, binds, custom UI hooks.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >%USERPROFILE%\.quire\session.lua</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Serialized workspace/column layout
+                                        created by
+                                        <code>Quire.save_session()</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >%USERPROFILE%\.quire\notes.txt</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Persistent scratch notes edited inside
+                                        the Dynamic Isle Notes tab.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>\\.\pipe\quire</code></td>
+                                    <td>
+                                        Duplex named pipe for
+                                        <code>quirectl.ps1</code> and external
+                                        scripts.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="callout callout-note">
+                        <div class="callout-title">
+                            Execution Order &amp; Sandbox
+                        </div>
+                        <p>
+                            <code>scripts/main.lua</code> initializes all
+                            built-in modules and default handlers first, and
+                            then executes <code>config.lua</code>. For safety,
+                            <code>os.execute</code>, <code>os.remove</code>,
+                            <code>os.rename</code>, <code>os.tmpname</code>,
+                            <code>io.popen</code>, and
+                            <code>package.loadlib</code> are disabled
+                            (<code>nil</code>). Use <code>wm.spawn()</code> to
+                            launch processes. Global alias
+                            <code>HyprWin</code> points to <code>Quire</code>.
+                        </p>
+                    </div>
+                </section>
+
+                <section id="config" class="wiki-section">
+                    <h2>02. Quire.config &amp; Quire.theme</h2>
+                    <p>
+                        All layout, opacity, physics, and built-in widget
+                        toggles live on <code>Quire.config</code>. Colors are
+                        RGBA tables with float components in
+                        <code>0.0 .. 1.0</code>.
+                    </p>
+
+                    <h3>Quire.config</h3>
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Key</th>
+                                    <th>Default</th>
+                                    <th>Description</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>fps_cap</code></td>
+                                    <td><code>0</code></td>
+                                    <td>
+                                        Overlay frame cap in Hz.
+                                        <code>0</code> locks to the highest
+                                        monitor refresh rate via
+                                        <code>DwmFlush()</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>gaps_in</code> /
+                                        <code>gaps_out</code>
+                                    </td>
+                                    <td><code>8</code> / <code>14</code></td>
+                                    <td>
+                                        Inner gaps between tiled windows and
+                                        outer work-area margin in pixels.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>default_column_width</code></td>
+                                    <td><code>1.0</code></td>
+                                    <td>
+                                        Initial column width ratio (<code
+                                            >0.20 .. 1.0</code
+                                        >).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>rounding</code></td>
+                                    <td><code>10</code></td>
+                                    <td>
+                                        Direct2D border corner radius in pixels.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>border_size</code></td>
+                                    <td><code>2</code></td>
+                                    <td>
+                                        Window border thickness in pixels (<code
+                                            >0</code
+                                        >
+                                        disables borders).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>border_active</code></td>
+                                    <td>
+                                        <code>{0.54, 0.71, 0.98, 1.00}</code>
+                                    </td>
+                                    <td>Active window border RGBA color.</td>
+                                </tr>
+                                <tr>
+                                    <td><code>border_inactive</code></td>
+                                    <td>
+                                        <code>{0.19, 0.20, 0.27, 0.60}</code>
+                                    </td>
+                                    <td>Unfocused window border RGBA color.</td>
+                                </tr>
+                                <tr>
+                                    <td><code>inactive_opacity</code></td>
+                                    <td><code>0.90</code></td>
+                                    <td>
+                                        Alpha opacity for unfocused windows
+                                        (<code>0.2 .. 1.0</code>). Disabled at
+                                        <code>1.0</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>secondary_opacity</code></td>
+                                    <td><code>nil</code></td>
+                                    <td>
+                                        Optional opacity override for windows on
+                                        inactive monitors (<code
+                                            >0.2 .. 1.0</code
+                                        >).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>smart_gaps</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Drops gaps and corner rounding when a
+                                        workspace has 1 tiled window at 100%
+                                        width (still allows <code>Alt+-</code> /
+                                        <code>Alt+=</code> resizing).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>smart_borders</code></td>
+                                    <td><code>false</code></td>
+                                    <td>
+                                        Hides border when
+                                        <code>smart_gaps</code> is active with 1
+                                        window.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>focus_follows_mouse</code></td>
+                                    <td><code>false</code></td>
+                                    <td>
+                                        Focuses tiled or floating windows under
+                                        the cursor when the camera is idle.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>monitor_workspaces</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        <code>true</code> = per-monitor
+                                        independent workspaces;
+                                        <code>false</code> = synced globally;
+                                        <code>"falsebfw"</code> (or
+                                        <code>falsebfw</code>) = independent +
+                                        cross-monitor focus/move.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>trackpad_speed</code></td>
+                                    <td><code>1.2</code></td>
+                                    <td>
+                                        Horizontal scroll multiplier for
+                                        touchpad / <code>Shift+Wheel</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>enable_isle</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Enables the top Dynamic Isle widget
+                                        (media, timer, notes, CPU/RAM).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>enable_minimap</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Enables the auto-hiding bottom ribbon
+                                        minimap HUD.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>enable_ws_strip</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Enables the left-edge interactive
+                                        workspace strip.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>scratchpad_cmd</code></td>
+                                    <td><code>"alacritty.exe"</code></td>
+                                    <td>
+                                        Executable spawned by
+                                        <code>Quire.toggle_scratchpad()</code>
+                                        if no scratchpad window exists.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>spring</code></td>
+                                    <td>
+                                        <code
+                                            >{stiffness=170, damping=24,
+                                            mass=1.0}</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Analytical damped harmonic oscillator
+                                        parameters for camera, columns, and
+                                        overlays.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>debug</code></td>
+                                    <td><code>false</code></td>
+                                    <td>
+                                        Enables verbose layout and focus tracing
+                                        to stdout via <code>log()</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>padding</code></td>
+                                    <td>
+                                        <code
+                                            >{top=0, bottom=0, left=0,
+                                            right=0}</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Extra inner monitor work-area padding in
+                                        pixels (useful for floating external
+                                        bars like YASB). Quire also auto-updates
+                                        on <code>SPI_SETWORKAREA</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>focus_beam</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Morphs the active border smoothly between
+                                        focused windows using critical damping.
+                                        Set <code>false</code> to snap borders
+                                        instantly.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>rubber_band</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Draws an edge overscroll indicator when
+                                        scrolling past the first or last column.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>enable_tutorial</code></td>
+                                    <td><code>true</code></td>
+                                    <td>
+                                        Shows the interactive onboarding guide
+                                        until <code>tutorialpassed</code> is
+                                        saved.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>jump_keys</code></td>
+                                    <td><code>"ASDFJKLGHQWERTYUIOP"</code></td>
+                                    <td>
+                                        Key sequence used by Jump Mode
+                                        (<code>Alt+G</code>). Works on any
+                                        keyboard layout.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <h3>Quire.theme</h3>
+                    <pre><code>Quire.theme.font_family  = "Segoe UI Variable"
+Quire.theme.bg_color     = { 0.05, 0.05, 0.08, 0.92 }
+Quire.theme.text_color   = { 0.90, 0.90, 0.95, 1.00 }
+Quire.theme.text_dim     = { 0.55, 0.55, 0.65, 0.80 }
+Quire.theme.accent_color = { 0.54, 0.71, 0.98, 1.00 }</code></pre>
+                </section>
+
+                <section id="rules" class="wiki-section">
+                    <h2>03. Binds, Rules &amp; Apps</h2>
+                    <h3>Keybindings</h3>
+                    <p>
+                        <code>Quire.bind(combo, callback)</code> registers
+                        global Win32 hotkeys. Modifiers: <code>Alt</code>,
+                        <code>Ctrl</code> / <code>Control</code>,
+                        <code>Shift</code>, <code>Win</code> /
+                        <code>Super</code>. Named keys: <code>Left</code>,
+                        <code>Right</code>, <code>Up</code>, <code>Down</code>,
+                        <code>Return</code> / <code>Enter</code>,
+                        <code>Space</code>, <code>Tab</code>,
+                        <code>Escape</code>,
+                        <code>Grave</code> (<code>`</code>),
+                        <code>Minus</code> (<code>-</code>),
+                        <code>Equal</code> (<code>=</code>),
+                        <code>BracketLeft</code> (<code>[</code>),
+                        <code>BracketRight</code> (<code>]</code>),
+                        <code>Comma</code> (<code>,</code>),
+                        <code>Period</code> (<code>.</code>),
+                        <code>Slash</code>, <code>Semicolon</code>, plus single
+                        alphanumeric keys.
+                    </p>
+                    <pre><code>Quire.bind("Alt+Return", function() wm.spawn("wt.exe") end)
+Quire.bind("Alt+Shift+Q", function()
+    if Quire.focused_window then
+        Quire.safe_close_window(Quire.focused_window)
+    end
+end)</code></pre>
+                    <tr>
+                        <h3>Floating &amp; Workspace Window Rules</h3>
+                        <p>
+                            Both rule tables match case-insensitive substrings
+                            against process name, window title, or Win32 class
+                            name. Prefer exact executable names (e.g.
+                            <code>"explorer.exe"</code> instead of
+                            <code>"explorer"</code>) so browser tabs with
+                            matching words in their title are not matched.
+                        </p>
+                        <p>
+                            <strong>Floating rules:</strong> matched windows
+                            stay floating, remain isolated to the workspace they
+                            were opened on, and can be moved/resized anywhere
+                            via <code>Alt + Left-Drag</code> /
+                            <code>Alt + Right-Drag</code>.
+                        </p>
+                        <pre><code>Quire.window_rules.float = {
+    "steam.exe",
+    "taskmgr.exe",
+    "explorer.exe",
+    "CalculatorApp",
+    "SnippingTool"
+}</code></pre>
+
+                        <p>
+                            <strong>Workspace rules:</strong> automatically
+                            assign matching applications to a target workspace
+                            when they launch (silently parked without stealing
+                            focus if you are on another workspace).
+                        </p>
+                        <pre><code>Quire.window_rules.workspaces = {
+    { pattern = "zen", workspace = 2 },
+    { pattern = "discord.exe", workspace = 3 }
+}</code></pre>
+
+                        <h3>Autostart &amp; Launcher Catalog</h3>
+                        <pre><code>Quire.autostart = {
+    "wt.exe"
+}
+
+-- Overrides default launcher &amp; tray menu catalog
+Quire.apps = {
+    { name = "Terminal", path = "wt.exe", badge = "APP" },
+    { name = "Explorer", path = "explorer.exe", badge = "APP" },
+    { name = "Task Manager", path = "taskmgr.exe", badge = "SYS" }
+}</code></pre>
+                    </tr>
+                </section>
+
+                <section id="animations" class="wiki-section">
+                    <h2>04. Easing &amp; Effects</h2>
+                    <p>
+                        All motion curves and idle border shaders are defined in
+                        <code>scripts/ui/animsdef.lua</code>.
+                    </p>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Setting</th>
+                                    <th>Supported Values</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code>Quire.config.move_easing</code>
+                                    </td>
+                                    <td>
+                                        <code>"spring"</code>,
+                                        <code>"linear"</code>,
+                                        <code>"ease_in"</code>,
+                                        <code>"ease_out"</code>,
+                                        <code>"ease_in_out"</code>,
+                                        <code>"expo_out"</code>,
+                                        <code>"circ_out"</code>,
+                                        <code>"sine"</code>,
+                                        <code>"back"</code>,
+                                        <code>"bounce"</code>,
+                                        <code>"elastic"</code>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.config.move_duration</code>
+                                    </td>
+                                    <td>
+                                        Float seconds (default
+                                        <code>0.28</code>). Used when
+                                        <code>move_easing ~= "spring"</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.config.idle_mode</code></td>
+                                    <td>
+                                        <code>"pulse"</code>,
+                                        <code>"breathe"</code>,
+                                        <code>"rainbow"</code>,
+                                        <code>"neon"</code>,
+                                        <code>"heartbeat"</code>,
+                                        <code>"flash"</code>,
+                                        <code>"shake"</code>,
+                                        <code>"wobble"</code>,
+                                        <code>"none"</code>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.config.close_anim</code>
+                                    </td>
+                                    <td>
+                                        <code>"scale"</code>,
+                                        <code>"zoom"</code>, <code>"pop"</code>,
+                                        <code>"slide"</code>,
+                                        <code>"crt"</code>, <code>"fold"</code>,
+                                        <code>"curtain"</code>,
+                                        <code>"none"</code>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section id="hooks" class="wiki-section">
+                    <h2>05. Hooks &amp; Custom UI Architecture</h2>
+                    <p>
+                        QuireTWM exposes two mechanisms for writing your own
+                        HUDs, status bars, notifications, and interactive
+                        overlays in Lua:
+                        <strong>Lifecycle Hooks</strong>
+                        (<code>Quire.hooks</code>) and
+                        <strong>Engine Frame/Input Wrappers</strong>
+                        (<code>Quire.on_*</code>).
+                    </p>
+
+                    <h3>A. Lifecycle Hooks (<code>Quire.hooks</code>)</h3>
+                    <p>
+                        Called safely via <code>pcall</code> by the window
+                        manager core when managed windows change state.
+                    </p>
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Hook</th>
+                                    <th>Arguments</th>
+                                    <th>When it fires</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code>Quire.hooks.on_window_open</code>
+                                    </td>
+                                    <td><code>hwnd, title, class</code></td>
+                                    <td>
+                                        After a new tiled window is added to a
+                                        workspace column.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.hooks.on_window_close</code>
+                                    </td>
+                                    <td><code>hwnd</code></td>
+                                    <td>
+                                        After a managed window is destroyed or
+                                        minimized out of tiling.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.hooks.on_window_focus</code>
+                                    </td>
+                                    <td><code>hwnd, title, class</code></td>
+                                    <td>
+                                        When foreground focus switches to a
+                                        window
+                                        (<code>EVENT_SYSTEM_FOREGROUND</code>).
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <pre><code>Quire.hooks.on_window_open = function(hwnd, title, class)
+    if class == "CabinetWClass" then
+        Quire.isle.show_toast("Explorer opened", "info")
+    end
+end</code></pre>
+
+                    <h3>B. Frame &amp; Input Callbacks (Building Custom UI)</h3>
+                    <p>
+                        Every vblank frame, the C++ core opens a
+                        Direct2D/DirectComposition frame on the transparent
+                        topmost overlay (<code>QuireOverlay</code>), clears it
+                        to alpha <code>0</code>, and calls
+                        <code>Quire.on_render_overlay()</code>. Because
+                        <code>config.lua</code> runs after
+                        <code>main.lua</code>, you can wrap these callbacks
+                        cleanly to inject custom UI and mouse/keyboard handling.
+                    </p>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Callback</th>
+                                    <th>Signature &amp; Return</th>
+                                    <th>Notes</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code>Quire.on_render_overlay</code>
+                                    </td>
+                                    <td><code>function()</code></td>
+                                    <td>
+                                        Called every frame inside
+                                        <code>BeginDraw()</code> /
+                                        <code>EndDraw()</code>. All
+                                        <code>ui.*</code> calls are only valid
+                                        here.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.on_mouse_down</code></td>
+                                    <td>
+                                        <code>function(mx, my) -&gt; bool</code>
+                                    </td>
+                                    <td>
+                                        Fired on global left-click. Return
+                                        <code>true</code> to consume the click
+                                        so it does not pass through to the
+                                        window underneath.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.on_mouse_move</code></td>
+                                    <td><code>function(mx, my)</code></td>
+                                    <td>
+                                        Fired when cursor moves &ge; 6px. Ideal
+                                        for hover states on custom widgets.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.on_keyboard_input</code>
+                                    </td>
+                                    <td>
+                                        <code
+                                            >function(vk, char, ctrl, shift)
+                                            -&gt; bool</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Active when
+                                        <code>wm.set_input_capture(true)</code>
+                                        is enabled. Return <code>true</code> to
+                                        swallow keystrokes.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.on_trackpad_scroll</code>
+                                    </td>
+                                    <td>
+                                        <code
+                                            >function(dx, dy, ctrl, alt) -&gt;
+                                            bool</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Fired on wheel / horizontal touchpad
+                                        scroll. Return <code>true</code> to
+                                        intercept scroll events.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.on_ipc_request</code></td>
+                                    <td>
+                                        <code>function(req) -&gt; string</code>
+                                    </td>
+                                    <td>
+                                        Handles commands arriving on
+                                        <code>\\.\pipe\quire</code>. Wrap it to
+                                        add custom
+                                        <code>quirectl.ps1</code> subcommands.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="callout callout-tip">
+                        <div class="callout-title">
+                            Replacing Built-in Widgets
+                        </div>
+                        <p>
+                            To replace the default HUD completely with your own
+                            bar, set
+                            <code>Quire.config.enable_isle = false</code>,
+                            <code>Quire.config.enable_minimap = false</code>,
+                            and
+                            <code>Quire.config.enable_ws_strip = false</code>,
+                            then wrap <code>Quire.on_render_overlay</code> and
+                            <code>Quire.on_mouse_down</code>.
+                        </p>
+                    </div>
+
+                    <h3>C. Using Built-in Helpers in config.lua</h3>
+                    <p>
+                        <code>package.path</code> already includes
+                        <code>./scripts/?.lua</code> and
+                        <code>./scripts/ui/?.lua</code>. You can import the
+                        built-in easing/shader library or trigger Isle toasts
+                        directly:
+                    </p>
+                    <pre><code>local anims = require("animsdef")
+-- anims.easings.expo_out(t), anims.bezier(0.16, 1, 0.3, 1)
+
+Quire.isle.show_toast("Workspace synced", "success") -- "info" | "success" | "error"</code></pre>
+                </section>
+
+                <section id="ui-api" class="wiki-section">
+                    <h2>06. Direct2D Drawing API (ui.*)</h2>
+                    <p>
+                        Hardware-accelerated Direct2D primitives exposed from
+                        <code>renderer.cpp</code>. Coordinates are in virtual
+                        desktop pixels; colors are floats
+                        <code>0.0 .. 1.0</code>. Text layouts and font formats
+                        are cached internally by DWrite.
+                    </p>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Function</th>
+                                    <th>Parameters</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>ui.fill_rect</code></td>
+                                    <td>
+                                        <code>(x, y, w, h, r, g, b, a)</code>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.draw_rect</code></td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, r, g, b, a,
+                                            thickness)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.fill_rounded_rect</code></td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, radius, r, g, b,
+                                            a)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.draw_rounded_rect</code></td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, radius, r, g, b, a,
+                                            thickness)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >ui.draw_gradient_rounded_rect</code
+                                        >
+                                    </td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, radius, r1, g1, b1,
+                                            a1, r2, g2, b2, a2, angle_deg,
+                                            thickness)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>ui.draw_shadow_rounded_rect</code>
+                                    </td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, radius, r, g, b, a,
+                                            blur, spread)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>ui.draw_glow_rounded_rect</code>
+                                    </td>
+                                    <td>
+                                        <code
+                                            >(x, y, w, h, radius, r, g, b, a,
+                                            intensity, spread)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.draw_text</code></td>
+                                    <td>
+                                        <code
+                                            >(text, x, y, size, r, g, b, a,
+                                            font_name)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.measure_text</code></td>
+                                    <td>
+                                        <code
+                                            >(text, size, font_name) -&gt; float
+                                            width</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.draw_line</code></td>
+                                    <td>
+                                        <code
+                                            >(x1, y1, x2, y2, r, g, b, a,
+                                            thickness)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.draw_circle</code></td>
+                                    <td>
+                                        <code
+                                            >(cx, cy, radius, r, g, b, a,
+                                            thickness)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>ui.fill_circle</code></td>
+                                    <td>
+                                        <code
+                                            >(cx, cy, radius, r, g, b, a)</code
+                                        >
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>ui.push_clip</code> /
+                                        <code>ui.pop_clip</code>
+                                    </td>
+                                    <td>
+                                        <code>(x, y, w, h)</code> /
+                                        <code>()</code> &mdash; axis-aligned
+                                        Direct2D clip stack.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section id="custom-bar" class="wiki-section">
+                    <h2>07. Complete Custom UI Example</h2>
+                    <p>
+                        Drop this snippet into
+                        <code>%USERPROFILE%\.quire\config.lua</code> to render a
+                        clickable top-right status pill with live workspace
+                        switching, focused window title, and CPU/RAM telemetry
+                        using only QuireTWM's native hooks.
+                    </p>
+
+                    <pre><code>Quire.config.enable_isle = false
+
+local bar_hits = {}
+local hover_ws = nil
+
+local orig_render = Quire.on_render_overlay
+Quire.on_render_overlay = function()
+    orig_render()
+
+    local wx, wy, ww, _ = wm.get_work_area()
+    local font = Quire.theme.font_family
+    local accent = Quire.config.border_active
+
+    local cpu = math.floor(wm.get_cpu_usage())
+    local ram = wm.get_ram_usage()
+    local stats = string.format("CPU %d%%  RAM %d%%", cpu, ram)
+    local stats_w = ui.measure_text(stats, 10, font)
+
+    local pad = 10
+    local pill_h = 28
+    local ws_slot_w = 22
+    local bar_w = (5 * ws_slot_w) + stats_w + (pad * 4)
+    local bx = wx + ww - bar_w - 14
+    local by = wy + 8
+
+    ui.draw_shadow_rounded_rect(bx, by, bar_w, pill_h, 8, 0, 0, 0, 0.55, 10, 1)
+    ui.fill_rounded_rect(bx, by, bar_w, pill_h, 8, 0.05, 0.06, 0.09, 0.94)
+    ui.draw_rounded_rect(bx, by, bar_w, pill_h, 8, 0.20, 0.23, 0.30, 0.65, 1.0)
+
+    bar_hits = {}
+    local cx = bx + pad
+    for i = 1, 5 do
+        local is_cur = (i == Quire.current_workspace)
+        local is_hov = (hover_ws == i)
+        if is_cur then
+            ui.fill_rounded_rect(cx, by + 4, 18, 20, 4, accent[1], accent[2], accent[3], 0.25)
+            ui.draw_rounded_rect(cx, by + 4, 18, 20, 4, accent[1], accent[2], accent[3], 0.80, 1.0)
+        elseif is_hov then
+            ui.fill_rounded_rect(cx, by + 4, 18, 20, 4, 1, 1, 1, 0.08)
+        end
+
+        local label = tostring(i)
+        local lw = ui.measure_text(label, 10, font)
+        ui.draw_text(label, cx + math.floor((18 - lw) * 0.5), by + 7, 10,
+            is_cur and accent[1] or 0.78,
+            is_cur and accent[2] or 0.80,
+            is_cur and accent[3] or 0.86, 1.0, font)
+
+        table.insert(bar_hits, { id = i, x = cx, y = by + 4, w = 18, h = 20 })
+        cx = cx + ws_slot_w
+    end
+
+    ui.draw_line(cx + 2, by + 6, cx + 2, by + pill_h - 6, 0.22, 0.25, 0.32, 0.6, 1.0)
+    ui.draw_text(stats, cx + pad, by + 7, 10, 0.72, 0.76, 0.84, 0.95, font)
+end
+
+local orig_mouse_move = Quire.on_mouse_move
+Quire.on_mouse_move = function(mx, my)
+    hover_ws = nil
+    for _, slot in ipairs(bar_hits) do
+        if mx &gt;= slot.x and mx &lt;= slot.x + slot.w and my &gt;= slot.y and my &lt;= slot.y + slot.h then
+            hover_ws = slot.id
+            break
+        end
+    end
+    orig_mouse_move(mx, my)
+end
+
+local orig_mouse_down = Quire.on_mouse_down
+Quire.on_mouse_down = function(mx, my)
+    for _, slot in ipairs(bar_hits) do
+        if mx &gt;= slot.x and mx &lt;= slot.x + slot.w and my &gt;= slot.y and my &lt;= slot.y + slot.h then
+            Quire.switch_workspace(slot.id)
+            return true
+        end
+    end
+    return orig_mouse_down(mx, my)
+end</code></pre>
+                </section>
+
+                <section id="quire-api" class="wiki-section">
+                    <h2>08. High-Level Tiling API (Quire.*)</h2>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Symbol</th>
+                                    <th>Behavior</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code>Quire.focus_direction(dir)</code>
+                                    </td>
+                                    <td>
+                                        Moves focus along <code>"left"</code>,
+                                        <code>"right"</code>, <code>"up"</code>,
+                                        or <code>"down"</code> (crosses monitors
+                                        when <code>monitor_workspaces</code> is
+                                        <code>false</code> or
+                                        <code>"falsebfw"</code>).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.move_column(dir)</code></td>
+                                    <td>
+                                        Swaps active column
+                                        <code>"left"</code> or
+                                        <code>"right"</code>, or moves to
+                                        adjacent monitor at edges.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.consume_window(dir)</code>
+                                    </td>
+                                    <td>
+                                        Merges focused window into the adjacent
+                                        column (<code>"left"</code> or
+                                        <code>"right"</code>).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.expel_window(dir)</code>
+                                    </td>
+                                    <td>
+                                        Extracts focused window from a stacked
+                                        column into its own column.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.resize_column(delta)</code>
+                                    </td>
+                                    <td>
+                                        Adjusts active column width ratio
+                                        (clamped to <code>0.20 .. 1.0</code>).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.cycle_column_preset()</code>
+                                    </td>
+                                    <td>
+                                        Cycles column width ratio through
+                                        <code>1.0</code> &rarr;
+                                        <code>0.666</code> &rarr;
+                                        <code>0.50</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >Quire.switch_workspace(id [,
+                                            mon_id])</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Switches workspace
+                                        <code>1..9</code> with vertical spring
+                                        transition (restoring saved camera X and
+                                        focus per workspace).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.cycle_workspace(step)</code>
+                                    </td>
+                                    <td>
+                                        Steps active workspace by
+                                        <code>+1</code> or
+                                        <code>-1</code> (wraps
+                                        <code>1..9</code>).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.move_to_workspace(id)</code>
+                                    </td>
+                                    <td>
+                                        Animates focused window out and moves it
+                                        to workspace <code>id</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >Quire.move_window_to_monitor(dir)</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Moves focused window to monitor
+                                        <code>"left"</code> or
+                                        <code>"right"</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.move_window_vertical(dir)</code>
+                                    </td>
+                                    <td>
+                                        Swaps the focused window
+                                        <code>"up"</code> or <code>"down"</code>
+                                        within its stacked column.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_floating()</code>
+                                    </td>
+                                    <td>
+                                        Toggles floating + topmost state on
+                                        focused window.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_sticky()</code>
+                                    </td>
+                                    <td>
+                                        Pins or unpins a floating window across
+                                        all workspaces on its monitor.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_jump()</code>
+                                    </td>
+                                    <td>
+                                        Toggles Jump Mode overlay to focus any
+                                        window in one keystroke.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.start_tutorial()</code>
+                                    </td>
+                                    <td>
+                                        Launches the interactive onboarding
+                                        tutorial overlay.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_fullscreen()</code>
+                                    </td>
+                                    <td>
+                                        Expands focused window to full work
+                                        area.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_overview()</code>
+                                    </td>
+                                    <td>
+                                        Arranges columns into an overview (72%
+                                        centered for 1 column, grid layout for
+                                        2+ columns).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_scratchpad()</code>
+                                    </td>
+                                    <td>
+                                        Slides scratchpad down from top or hides
+                                        it and restores focus.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.mark_scratchpad()</code>
+                                    </td>
+                                    <td>
+                                        Promotes focused window to scratchpad
+                                        (or returns it to tiling).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.toggle_launcher()</code>
+                                    </td>
+                                    <td>
+                                        Opens/closes the Direct2D app launcher
+                                        and captures keyboard input.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >Quire.safe_close_window(hwnd)</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Plays <code>close_anim</code> before
+                                        posting <code>WM_CLOSE</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.save_session()</code> /
+                                        <code>restore_session()</code>
+                                    </td>
+                                    <td>
+                                        Saves or restores tiled layout in
+                                        <code>session.lua</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>Quire.reload_config()</code></td>
+                                    <td>
+                                        Reloads <code>config.lua</code>,
+                                        re-registers hotkeys, and rechecks float
+                                        rules.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.find_window_pos(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        Returns
+                                        <code
+                                            >col_idx, row_idx, ws, ws_id,
+                                            mon_id</code
+                                        >
+                                        or <code>nil</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.is_floating(hwnd)</code> /
+                                        <code>is_tiled(hwnd)</code> /
+                                        <code>is_managed(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        State predicates returning
+                                        <code>boolean</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>Quire.focused_window</code> /
+                                        <code>current_workspace</code> /
+                                        <code>active_monitor</code>
+                                    </td>
+                                    <td>
+                                        Read current HWND, workspace index, and
+                                        monitor index.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section id="wm-api" class="wiki-section">
+                    <h2>09. Low-Level Win32 &amp; System API (wm.*)</h2>
+                    <p>
+                        Direct C++ bindings exposed from
+                        <code>main.cpp</code> and <code>isle.cpp</code>.
+                    </p>
+
+                    <h3>Window &amp; Monitor Primitives</h3>
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Function</th>
+                                    <th>Return / Effect</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>wm.enumerate_windows()</code></td>
+                                    <td>
+                                        Returns array of visible top-level
+                                        non-cloaked <code>hwnd</code> values.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_foreground_window()</code>
+                                    </td>
+                                    <td>
+                                        Returns current foreground
+                                        <code>hwnd</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_window_title(hwnd)</code>
+                                    </td>
+                                    <td>UTF-8 window title string.</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_class_name(hwnd)</code>
+                                    </td>
+                                    <td>Win32 class name string.</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_process_name(hwnd)</code> /
+                                        <code>get_process_path(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        Executable filename (e.g.
+                                        <code>wt.exe</code>) or full path.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_window_rect(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        Returns <code>x, y, w, h</code> using
+                                        <code>DWMWA_EXTENDED_FRAME_BOUNDS</code
+                                        >.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >wm.move_window(hwnd, x, y, w, h [,
+                                            floating])</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Positions window adjusting for invisible
+                                        DWM shadow margins.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.focus_window(hwnd)</code> /
+                                        <code>close_window(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        Brings window to foreground or posts
+                                        <code>WM_CLOSE</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.set_topmost(hwnd, bool)</code>
+                                        /
+                                        <code
+                                            >set_window_opacity(hwnd,
+                                            alpha)</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Sets <code>HWND_TOPMOST</code> or
+                                        <code>WS_EX_LAYERED</code> alpha (<code
+                                            >0.0 .. 1.0</code
+                                        >).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.is_window(hwnd)</code> /
+                                        <code>is_toplevel(hwnd)</code> /
+                                        <code>is_window_visible(hwnd)</code> /
+                                        <code>is_minimized(hwnd)</code>
+                                    </td>
+                                    <td>
+                                        Window validity and visibility checks.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>wm.get_monitors()</code></td>
+                                    <td>
+                                        Returns sorted table of monitors:
+                                        <code
+                                            >{ id, x, y, w, h, wx, wy, ww, wh,
+                                            is_primary }</code
+                                        >.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_work_area()</code> /
+                                        <code>get_screen_size()</code>
+                                    </td>
+                                    <td>
+                                        Returns primary work area
+                                        <code>x, y, w, h</code> or screen size
+                                        <code>w, h</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_cursor_pos()</code> /
+                                        <code>get_window_at_cursor()</code>
+                                    </td>
+                                    <td>
+                                        Returns cursor <code>x, y</code> or root
+                                        <code>hwnd</code> under cursor.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>wm.spawn(command)</code></td>
+                                    <td>
+                                        Executes command via
+                                        <code>ShellExecuteA</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_clipboard_text()</code> /
+                                        <code>set_clipboard_text(str)</code>
+                                    </td>
+                                    <td>UTF-8 clipboard read/write.</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.is_key_down(vk)</code> /
+                                        <code>set_input_capture(bool)</code>
+                                    </td>
+                                    <td>
+                                        Checks virtual key state or toggles
+                                        low-level keyboard capture.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.create_thumbnail(src)</code> /
+                                        <code
+                                            >update_thumbnail(id, x, y, w, h,
+                                            alpha)</code
+                                        >
+                                        / <code>destroy_thumbnail(id)</code>
+                                    </td>
+                                    <td>
+                                        DWM live window thumbnail bindings (used
+                                        by Alt-Tab).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_time()</code> /
+                                        <code>get_config_path()</code> /
+                                        <code>play_bell()</code>
+                                    </td>
+                                    <td>
+                                        Monotonic clock seconds, config path,
+                                        and system bell.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <h3>
+                        System Telemetry, Audio &amp; Media
+                        (<code>isle.cpp</code>)
+                    </h3>
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Function</th>
+                                    <th>Return / Effect</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_cpu_usage()</code> /
+                                        <code>get_ram_usage()</code>
+                                    </td>
+                                    <td>
+                                        CPU load float (<code>0 .. 100</code>)
+                                        and RAM load integer percent.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>wm.get_battery()</code></td>
+                                    <td>
+                                        Returns
+                                        <code
+                                            >{ percentage, is_charging,
+                                            has_battery }</code
+                                        >.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.get_volume()</code> /
+                                        <code>set_volume(val)</code>
+                                    </td>
+                                    <td>
+                                        Master endpoint scalar volume (<code
+                                            >0.0 .. 1.0</code
+                                        >).
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.is_muted()</code> /
+                                        <code>set_muted(bool)</code>
+                                    </td>
+                                    <td>Master endpoint mute state.</td>
+                                </tr>
+                                <tr>
+                                    <td><code>wm.get_media_info()</code></td>
+                                    <td>
+                                        WinRT SMTC / audio session info:
+                                        <code>{ title, playing, pos, dur }</code
+                                        >.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>wm.media_play_pause()</code> /
+                                        <code>media_next()</code> /
+                                        <code>media_prev()</code> /
+                                        <code>media_seek(sec)</code>
+                                    </td>
+                                    <td>
+                                        Media transport controls and timeline
+                                        seek.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section id="ipc" class="wiki-section">
+                    <h2>10. IPC &amp; quirectl.ps1</h2>
+                    <p>
+                        QuireTWM runs a named pipe server on
+                        <code>\\.\pipe\quire</code>. Commands can be sent
+                        directly via <code>quirectl.ps1</code> from PowerShell,
+                        external bars (e.g. Yasb/Waybar-style scripts), or
+                        Stream Deck macros.
+                    </p>
+
+                    <pre><code>.\quirectl.ps1 workspace 2
+.\quirectl.ps1 focus right
+.\quirectl.ps1 preset
+.\quirectl.ps1 clients</code></pre>
+
+                    <div class="table-wrap">
+                        <table class="wiki-table">
+                            <thead>
+                                <tr>
+                                    <th>Command</th>
+                                    <th>Action</th>
+                                    <th>Response</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >focus
+                                            &lt;left|right|up|down&gt;</code
+                                        >
+                                    </td>
+                                    <td>Moves focus in the given direction.</td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>move &lt;left|right&gt;</code>
+                                    </td>
+                                    <td>Moves active column left or right.</td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>workspace &lt;1..9&gt;</code></td>
+                                    <td>Switches active workspace.</td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >movetoworkspace &lt;1..9&gt;</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Moves focused window to workspace index.
+                                    </td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code
+                                            >movetomonitor
+                                            &lt;left|right&gt;</code
+                                        >
+                                    </td>
+                                    <td>
+                                        Moves focused window to adjacent
+                                        monitor.
+                                    </td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>overview</code> /
+                                        <code>togglefloating</code> /
+                                        <code>fullscreen</code> /
+                                        <code>preset</code>
+                                    </td>
+                                    <td>
+                                        Toggles overview, float, fullscreen, or
+                                        cycles column preset.
+                                    </td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <code>close</code> / <code>reload</code>
+                                    </td>
+                                    <td>
+                                        Closes focused window or reloads
+                                        <code>config.lua</code>.
+                                    </td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                                <tr>
+                                    <td><code>clients</code></td>
+                                    <td>
+                                        Lists all tiled windows formatted as
+                                        <code
+                                            >Mon:N WS:N Col:N Row:N [0xHWND]
+                                            Title</code
+                                        >.
+                                    </td>
+                                    <td>Text lines</td>
+                                </tr>
+                                <tr>
+                                    <td><code>state</code></td>
+                                    <td>
+                                        Returns full JSON state with
+                                        <code>focused</code>,
+                                        <code>active_mon</code>,
+                                        <code>active_ws</code>,
+                                        <code>monitors</code> and
+                                        <code>windows</code> (tiled + floating).
+                                    </td>
+                                    <td>JSON string</td>
+                                </tr>
+                                <tr>
+                                    <td><code>tutorial</code></td>
+                                    <td>
+                                        Starts the interactive onboarding
+                                        tutorial overlay.
+                                    </td>
+                                    <td><code>OK</code></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            </main>
+        </div>
+
+        <footer class="bottom-footer">
+            <div class="footer-inner">
+                <span>QuireTWM Documentation</span>
+                <div class="footer-links">
+                    <a href="index.html">Home</a>
+                    <a href="configgen.html">Config Builder</a>
+                    <a href="https://github.com/ewasion137/QuireTWM">GitHub</a>
+                </div>
+            </div>
+        </footer>
+
+        <script src="wiki.js"></script>
+    </body>
+</html>

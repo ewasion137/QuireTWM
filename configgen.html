@@ -1,0 +1,1149 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>QuireTWM - Full Config Generator</title>
+        <link rel="stylesheet" href="pstyle2.css" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+            rel="stylesheet"
+        />
+    </head>
+    <body>
+        <header class="header">
+            <div class="header-inner">
+                <div class="header-left">
+                    <a href="index.html" class="brand">
+                        <span class="brand-square"></span>
+                        <span class="brand-name">quiretwm</span>
+                    </a>
+                    <span class="badge-tag">config.lua builder</span>
+                </div>
+
+                <div class="header-actions">
+                    <select
+                        id="preset-select"
+                        class="select-ctrl"
+                        aria-label="Load Theme Preset"
+                    >
+                        <option value="default">Preset: QuireTWM Default</option>
+                        <option value="minimal">
+                            Preset: Minimal Zero-Gap
+                        </option>
+                        <option value="cyber">Preset: Cyber Neon</option>
+                        <option value="nordic">Preset: Nordic Frost</option>
+                        <option value="crimson">Preset: Crimson Dark</option>
+                    </select>
+                    <button id="reset-btn" class="btn btn-secondary">
+                        Reset
+                    </button>
+                    <button id="download-btn" class="btn btn-secondary">
+                        Download .lua
+                    </button>
+                    <button id="copy-btn" class="btn btn-primary">
+                        Copy config.lua
+                    </button>
+                    <a href="index.html" class="btn btn-secondary">Home</a>
+                    <a href="wiki.html" class="btn btn-secondary">Wiki</a>
+                </div>
+            </div>
+        </header>
+
+        <div class="cat-bar">
+            <div class="cat-inner">
+                <button class="cat-tab is-active" data-cat="all">
+                    All Settings
+                </button>
+                <button class="cat-tab" data-cat="layout">01 Layout</button>
+                <button class="cat-tab" data-cat="theme">
+                    02 Theme & Opacity
+                </button>
+                <button class="cat-tab" data-cat="physics">
+                    03 Physics & Anims
+                </button>
+                <button class="cat-tab" data-cat="system">
+                    04 Behavior & Engine
+                </button>
+                <button class="cat-tab" data-cat="modules">
+                    05 UI Modules
+                </button>
+                <button class="cat-tab" data-cat="rules">
+                    06 Rules & Autostart
+                </button>
+                <button class="cat-tab" data-cat="launcher">
+                    07 Launcher Apps
+                </button>
+                <button class="cat-tab" data-cat="binds">08 Keybindings</button>
+            </div>
+        </div>
+
+        <div class="workspace">
+            <div class="panel controls-panel">
+                <div class="group" data-cat="layout">
+                    <div class="group-header">
+                        <span class="group-idx">01</span>
+                        <div>
+                            <h3>Layout & Geometry</h3>
+                            <p>
+                                Ribbon margins, interior gaps, bar padding,
+                                column width and smart layout rules.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-gaps-out"
+                            >Outer margin (gaps_out)</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-gaps-out"
+                                min="0"
+                                max="40"
+                                value="14"
+                            />
+                            <span class="val-tag" id="val-gaps-out">14px</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-gaps-in">Inner gap (gaps_in)</label>
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-gaps-in"
+                                min="0"
+                                max="32"
+                                value="8"
+                            />
+                            <span class="val-tag" id="val-gaps-in">8px</span>
+                        </div>
+                    </div>
+                    <div
+                        class="field"
+                        style="flex-direction: column; align-items: stretch"
+                    >
+                        <label
+                            >Monitor padding in px (Quire.config.padding — for
+                            floating bars like YASB)</label
+                        >
+                        <div class="pad-grid">
+                            <label class="pad-item">
+                                <span>Top</span>
+                                <input
+                                    type="number"
+                                    id="cfg-pad-top"
+                                    min="0"
+                                    max="200"
+                                    value="0"
+                                />
+                            </label>
+                            <label class="pad-item">
+                                <span>Bottom</span>
+                                <input
+                                    type="number"
+                                    id="cfg-pad-bottom"
+                                    min="0"
+                                    max="200"
+                                    value="0"
+                                />
+                            </label>
+                            <label class="pad-item">
+                                <span>Left</span>
+                                <input
+                                    type="number"
+                                    id="cfg-pad-left"
+                                    min="0"
+                                    max="200"
+                                    value="0"
+                                />
+                            </label>
+                            <label class="pad-item">
+                                <span>Right</span>
+                                <input
+                                    type="number"
+                                    id="cfg-pad-right"
+                                    min="0"
+                                    max="200"
+                                    value="0"
+                                />
+                            </label>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-col-width">Default column width</label>
+                        <div class="field-inputs">
+                            <div class="pill-group">
+                                <button
+                                    type="button"
+                                    class="pill-btn width-preset"
+                                    data-val="0.33"
+                                >
+                                    33%
+                                </button>
+                                <button
+                                    type="button"
+                                    class="pill-btn width-preset"
+                                    data-val="0.50"
+                                >
+                                    50%
+                                </button>
+                                <button
+                                    type="button"
+                                    class="pill-btn width-preset"
+                                    data-val="0.66"
+                                >
+                                    66%
+                                </button>
+                                <button
+                                    type="button"
+                                    class="pill-btn width-preset is-active"
+                                    data-val="1.00"
+                                >
+                                    100%
+                                </button>
+                            </div>
+                            <input
+                                type="range"
+                                id="cfg-col-width"
+                                min="0.25"
+                                max="1.0"
+                                step="0.01"
+                                value="1.0"
+                            />
+                            <span class="val-tag" id="val-col-width">1.00</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-smart-gaps"
+                            >Smart gaps (disable gaps when 1 window is
+                            open)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-smart-gaps"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-smart-borders"
+                            >Smart borders (hide border when 1 window is
+                            open)</label
+                        >
+                        <label class="switch">
+                            <input type="checkbox" id="cfg-smart-borders" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="theme">
+                    <div class="group-header">
+                        <span class="group-idx">02</span>
+                        <div>
+                            <h3>Theme, Borders & Opacity</h3>
+                            <p>
+                                Direct2D border colors, corner radius,
+                                typography and window opacity.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-rounding"
+                            >Corner radius (rounding)</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-rounding"
+                                min="0"
+                                max="24"
+                                value="10"
+                            />
+                            <span class="val-tag" id="val-rounding">10px</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-border"
+                            >Border width (border_size)</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-border"
+                                min="0"
+                                max="6"
+                                value="2"
+                            />
+                            <span class="val-tag" id="val-border">2px</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-font-family">UI font family</label>
+                        <div class="field-inputs">
+                            <input
+                                type="text"
+                                id="cfg-font-family"
+                                class="text-ctrl"
+                                value="Segoe UI Variable"
+                                list="font-suggestions"
+                            />
+                            <datalist id="font-suggestions">
+                                <option value="Segoe UI Variable"></option>
+                                <option value="JetBrains Mono"></option>
+                                <option value="Geist"></option>
+                                <option value="Consolas"></option>
+                                <option value="Inter"></option>
+                            </datalist>
+                        </div>
+                    </div>
+
+                    <div class="color-grid">
+                        <div class="color-card">
+                            <label for="cfg-col-active">Active Border</label>
+                            <div class="color-row">
+                                <input
+                                    type="color"
+                                    id="cfg-col-active"
+                                    value="#8ab5fa"
+                                />
+                                <span class="hex-tag" id="hex-active"
+                                    >#8ab5fa</span
+                                >
+                            </div>
+                            <div class="alpha-row">
+                                <span>Alpha</span>
+                                <input
+                                    type="range"
+                                    id="cfg-alpha-active"
+                                    min="0.1"
+                                    max="1"
+                                    step="0.05"
+                                    value="1.0"
+                                />
+                                <span id="val-alpha-active">1.00</span>
+                            </div>
+                        </div>
+
+                        <div class="color-card">
+                            <label for="cfg-col-inactive"
+                                >Inactive Border</label
+                            >
+                            <div class="color-row">
+                                <input
+                                    type="color"
+                                    id="cfg-col-inactive"
+                                    value="#303345"
+                                />
+                                <span class="hex-tag" id="hex-inactive"
+                                    >#303345</span
+                                >
+                            </div>
+                            <div class="alpha-row">
+                                <span>Alpha</span>
+                                <input
+                                    type="range"
+                                    id="cfg-alpha-inactive"
+                                    min="0.1"
+                                    max="1"
+                                    step="0.05"
+                                    value="0.60"
+                                />
+                                <span id="val-alpha-inactive">0.60</span>
+                            </div>
+                        </div>
+
+                        <div class="color-card">
+                            <label for="cfg-col-bg">Overlay Background</label>
+                            <div class="color-row">
+                                <input
+                                    type="color"
+                                    id="cfg-col-bg"
+                                    value="#0d0d14"
+                                />
+                                <span class="hex-tag" id="hex-bg">#0d0d14</span>
+                            </div>
+                            <div class="alpha-row">
+                                <span>Alpha</span>
+                                <input
+                                    type="range"
+                                    id="cfg-alpha-bg"
+                                    min="0.2"
+                                    max="1"
+                                    step="0.02"
+                                    value="0.92"
+                                />
+                                <span id="val-alpha-bg">0.92</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="color-grid color-grid-2">
+                        <div class="color-card">
+                            <label for="cfg-col-text">UI Text Color</label>
+                            <div class="color-row">
+                                <input
+                                    type="color"
+                                    id="cfg-col-text"
+                                    value="#e6e6f2"
+                                />
+                                <span class="hex-tag" id="hex-text"
+                                    >#e6e6f2</span
+                                >
+                            </div>
+                        </div>
+                        <div class="color-card">
+                            <label for="cfg-col-dim">Dimmed Text Color</label>
+                            <div class="color-row">
+                                <input
+                                    type="color"
+                                    id="cfg-col-dim"
+                                    value="#8c8ca6"
+                                />
+                                <span class="hex-tag" id="hex-dim"
+                                    >#8c8ca6</span
+                                >
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="cfg-inactive-opacity"
+                            >Inactive window opacity</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-inactive-opacity"
+                                min="0.2"
+                                max="1.0"
+                                step="0.02"
+                                value="0.90"
+                            />
+                            <span class="val-tag" id="val-inactive-opacity"
+                                >0.90</span
+                            >
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-use-secondary-opacity"
+                            >Separate opacity for secondary monitors</label
+                        >
+                        <div class="field-inputs">
+                            <label class="switch">
+                                <input
+                                    type="checkbox"
+                                    id="cfg-use-secondary-opacity"
+                                />
+                                <span class="slider"></span>
+                            </label>
+                            <input
+                                type="range"
+                                id="cfg-secondary-opacity"
+                                min="0.2"
+                                max="1.0"
+                                step="0.02"
+                                value="0.80"
+                                disabled
+                            />
+                            <span class="val-tag" id="val-secondary-opacity"
+                                >0.80</span
+                            >
+                        </div>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="physics">
+                    <div class="group-header">
+                        <span class="group-idx">03</span>
+                        <div>
+                            <h3>Physics & Animations</h3>
+                            <p>
+                                Motion curves, spring solver tuning, idle border
+                                effects and close animations.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-move-easing"
+                            >Movement easing (move_easing)</label
+                        >
+                        <select id="cfg-move-easing" class="select-ctrl">
+                            <option value="spring">spring (RK4 Physics)</option>
+                            <option value="expo_out">expo_out</option>
+                            <option value="circ_out">circ_out</option>
+                            <option value="ease_out">ease_out</option>
+                            <option value="ease_in_out">ease_in_out</option>
+                            <option value="ease_in">ease_in</option>
+                            <option value="sine">sine</option>
+                            <option value="back">back</option>
+                            <option value="bounce">bounce</option>
+                            <option value="elastic">elastic</option>
+                            <option value="linear">linear</option>
+                        </select>
+                    </div>
+                    <div class="field" id="duration-field">
+                        <label for="cfg-move-duration"
+                            >Easing duration (move_duration)</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-move-duration"
+                                min="0.08"
+                                max="0.80"
+                                step="0.02"
+                                value="0.28"
+                            />
+                            <span class="val-tag" id="val-move-duration"
+                                >0.28s</span
+                            >
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-stiffness">Spring stiffness</label>
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-stiffness"
+                                min="60"
+                                max="420"
+                                value="170"
+                            />
+                            <span class="val-tag" id="val-stiffness">170</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-damping">Spring damping</label>
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-damping"
+                                min="8"
+                                max="60"
+                                value="24"
+                            />
+                            <span class="val-tag" id="val-damping">24</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-mass">Spring mass</label>
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-mass"
+                                min="0.3"
+                                max="3.0"
+                                step="0.1"
+                                value="1.0"
+                            />
+                            <span class="val-tag" id="val-mass">1.0</span>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-idle-mode"
+                            >Active border idle effect (idle_mode)</label
+                        >
+                        <select id="cfg-idle-mode" class="select-ctrl">
+                            <option value="pulse">pulse</option>
+                            <option value="breathe">breathe</option>
+                            <option value="rainbow">rainbow</option>
+                            <option value="neon">neon</option>
+                            <option value="heartbeat">heartbeat</option>
+                            <option value="flash">flash</option>
+                            <option value="shake">shake</option>
+                            <option value="wobble">wobble</option>
+                            <option value="none">none</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-close-anim"
+                            >Window close animation (close_anim)</label
+                        >
+                        <select id="cfg-close-anim" class="select-ctrl">
+                            <option value="scale">scale</option>
+                            <option value="zoom">zoom</option>
+                            <option value="pop">pop</option>
+                            <option value="slide">slide</option>
+                            <option value="crt">crt</option>
+                            <option value="fold">fold</option>
+                            <option value="curtain">curtain</option>
+                            <option value="none">none</option>
+                        </select>
+                    </div>
+                    <div class="spring-test-row">
+                        <button
+                            id="test-spring-btn"
+                            class="btn btn-secondary btn-sm"
+                        >
+                            Test Move Impulse
+                        </button>
+                        <button
+                            id="test-close-btn"
+                            class="btn btn-secondary btn-sm"
+                        >
+                            Test Close Anim
+                        </button>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="system">
+                    <div class="group-header">
+                        <span class="group-idx">04</span>
+                        <div>
+                            <h3>Behavior & Multi-Monitor</h3>
+                            <p>
+                                Frame rate cap, pointer focus, trackpad speed
+                                and workspace monitor mode.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-fps-cap"
+                            >Overlay FPS cap (0 = uncapped)</label
+                        >
+                        <select id="cfg-fps-cap" class="select-ctrl">
+                            <option value="0">0 (Uncapped / VSync)</option>
+                            <option value="60">60 FPS</option>
+                            <option value="120">120 FPS</option>
+                            <option value="144">144 FPS</option>
+                            <option value="165">165 FPS</option>
+                            <option value="240">240 FPS</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-focus-mouse"
+                            >Focus follows mouse (focus_follows_mouse)</label
+                        >
+                        <label class="switch">
+                            <input type="checkbox" id="cfg-focus-mouse" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-trackpad-speed"
+                            >Trackpad scroll speed</label
+                        >
+                        <div class="field-inputs">
+                            <input
+                                type="range"
+                                id="cfg-trackpad-speed"
+                                min="0.2"
+                                max="3.0"
+                                step="0.1"
+                                value="1.2"
+                            />
+                            <span class="val-tag" id="val-trackpad-speed"
+                                >1.2</span
+                            >
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-monitor-ws"
+                            >Monitor workspaces mode</label
+                        >
+                        <select id="cfg-monitor-ws" class="select-ctrl">
+                            <option value="true">
+                                true (Independent per monitor)
+                            </option>
+                            <option value="false">
+                                false (Global synced workspaces)
+                            </option>
+                            <option value="falsebfw">
+                                falsebfw (Independent + cross-monitor focus)
+                            </option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-enable-hooks"
+                            >Include Lua lifecycle hook stubs
+                            (Quire.hooks)</label
+                        >
+                        <label class="switch">
+                            <input type="checkbox" id="cfg-enable-hooks" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="modules">
+                    <div class="group-header">
+                        <span class="group-idx">05</span>
+                        <div>
+                            <h3>UI Modules & Scratchpad</h3>
+                            <p>
+                                Toggle built-in Direct2D widgets and set the
+                                drop-down scratchpad app.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-enable-isle"
+                            >Dynamic Isle (media, timer, notes, CPU/RAM
+                            pill)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-enable-isle"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-enable-minimap"
+                            >Ribbon Minimap HUD (bottom viewport preview)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-enable-minimap"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-enable-ws-strip"
+                            >Workspace Strip (left edge indicator)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-enable-ws-strip"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-scratchpad-cmd"
+                            >Scratchpad executable (scratchpad_cmd)</label
+                        >
+                        <input
+                            type="text"
+                            id="cfg-scratchpad-cmd"
+                            class="text-ctrl"
+                            value="alacritty.exe"
+                            placeholder="e.g. wt.exe"
+                        />
+                    </div>
+                    <div class="field">
+                        <label for="cfg-focus-beam"
+                            >Focus Beam morphing border (focus_beam)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-focus-beam"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-rubber-band"
+                            >Rubber Band edge overscroll (rubber_band)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-rubber-band"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-enable-tutorial"
+                            >Interactive first-run tutorial (enable_tutorial)</label
+                        >
+                        <label class="switch">
+                            <input
+                                type="checkbox"
+                                id="cfg-enable-tutorial"
+                                checked
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-jump-keys"
+                            >Jump Mode target keys (jump_keys)</label
+                        >
+                        <input
+                            type="text"
+                            id="cfg-jump-keys"
+                            class="text-ctrl"
+                            value="ASDFJKLGHQWERTYUIOP"
+                            placeholder="ASDFJKLGHQWERTYUIOP"
+                        />
+                    </div>
+                    <div class="field">
+                        <label for="cfg-debug"
+                            >Verbose Lua debug logging (debug)</label
+                        >
+                        <label class="switch">
+                            <input type="checkbox" id="cfg-debug" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="rules">
+                    <div class="group-header">
+                        <span class="group-idx">06</span>
+                        <div>
+                            <h3>Window Rules & Autostart</h3>
+                            <p>
+                                Substrings matched against executable name,
+                                window title or class plus startup commands.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="sub-label">
+                        Floating Window Rules (Quire.window_rules.float)
+                    </div>
+                    <div class="tag-input-row">
+                        <input
+                            type="text"
+                            id="rule-input"
+                            placeholder="Executable, class or title (e.g. steam.exe)"
+                        />
+                        <button id="rule-add" class="btn btn-secondary btn-sm">
+                            Add Rule
+                        </button>
+                    </div>
+                    <div class="quick-adds">
+                        <button
+                            type="button"
+                            class="quick-rule quick-ws-rule"
+                            data-pattern="zen"
+                            data-ws="2"
+                        >
+                            + zen &rarr; WS 2
+                        </button>
+                        <button
+                            type="button"
+                            class="quick-rule quick-ws-rule"
+                            data-pattern="discord.exe"
+                            data-ws="3"
+                        >
+                            + discord.exe &rarr; WS 3
+                        </button>
+                        <button
+                            type="button"
+                            class="quick-rule quick-ws-rule"
+                            data-pattern="spotify.exe"
+                            data-ws="4"
+                        >
+                            + spotify.exe &rarr; WS 4
+                        </button>
+                    </div>
+                    <div class="tags-container" id="rules-box"></div>
+
+                    <div class="sub-label sub-spacer">
+                        Workspace Rules (Quire.window_rules.workspaces)
+                    </div>
+                    <div class="app-form-row">
+                        <input
+                            type="text"
+                            id="ws-rule-pattern"
+                            placeholder="Pattern (e.g. zen, discord.exe)"
+                        />
+                        <select id="ws-rule-num" class="select-ctrl select-xs">
+                            <option value="1">WS 1</option>
+                            <option value="2" selected>WS 2</option>
+                            <option value="3">WS 3</option>
+                            <option value="4">WS 4</option>
+                            <option value="5">WS 5</option>
+                            <option value="6">WS 6</option>
+                            <option value="7">WS 7</option>
+                            <option value="8">WS 8</option>
+                            <option value="9">WS 9</option>
+                        </select>
+                        <button
+                            id="ws-rule-add"
+                            class="btn btn-secondary btn-sm"
+                        >
+                            Add Rule
+                        </button>
+                    </div>
+                    <div class="quick-adds">
+                        <button
+                            type="button"
+                            class="quick-ws-rule"
+                            data-pattern="zen"
+                            data-ws="2"
+                        >
+                            + zen &rarr; WS 2
+                        </button>
+                        <button
+                            type="button"
+                            class="quick-ws-rule"
+                            data-pattern="discord.exe"
+                            data-ws="3"
+                        >
+                            + discord.exe &rarr; WS 3
+                        </button>
+                        <button
+                            type="button"
+                            class="quick-ws-rule"
+                            data-pattern="spotify.exe"
+                            data-ws="4"
+                        >
+                            + spotify.exe &rarr; WS 4
+                        </button>
+                    </div>
+                    <div class="apps-list" id="ws-rules-box"></div>
+
+                    <div class="sub-label sub-spacer">
+                        Autostart Commands (Quire.autostart)
+                    </div>
+                    <div class="tag-input-row">
+                        <input
+                            type="text"
+                            id="auto-input"
+                            placeholder="Command to launch on startup (e.g. wt.exe)"
+                        />
+                        <button id="auto-add" class="btn btn-secondary btn-sm">
+                            Add Startup
+                        </button>
+                    </div>
+                    <div class="tags-container" id="auto-box"></div>
+                </div>
+
+                <div class="group" data-cat="launcher">
+                    <div class="group-header">
+                        <span class="group-idx">07</span>
+                        <div>
+                            <h3>Launcher App Catalog</h3>
+                            <p>
+                                Override default Windows apps list in Alt+Space
+                                launcher (Quire.apps).
+                            </p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="cfg-custom-apps"
+                            >Enable custom Quire.apps catalog</label
+                        >
+                        <label class="switch">
+                            <input type="checkbox" id="cfg-custom-apps" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div id="apps-editor" class="apps-editor is-disabled">
+                        <div class="app-form-row">
+                            <input
+                                type="text"
+                                id="app-name"
+                                placeholder="Name (e.g. Browser)"
+                            />
+                            <input
+                                type="text"
+                                id="app-path"
+                                placeholder="Path (e.g. firefox.exe)"
+                            />
+                            <select
+                                id="app-badge"
+                                class="select-ctrl select-xs"
+                            >
+                                <option value="APP">APP</option>
+                                <option value="CMD">CMD</option>
+                                <option value="SYS">SYS</option>
+                                <option value="WEB">WEB</option>
+                            </select>
+                            <button
+                                id="app-add"
+                                class="btn btn-secondary btn-sm"
+                            >
+                                Add
+                            </button>
+                        </div>
+                        <div class="apps-list" id="apps-box"></div>
+                    </div>
+                </div>
+
+                <div class="group" data-cat="binds">
+                    <div class="group-header">
+                        <span class="group-idx">08</span>
+                        <div>
+                            <h3>Key Bindings & Custom Spawns</h3>
+                            <p>
+                                Click "Rec" to capture keys or edit combos
+                                directly. Supports Win, Ctrl, Alt, Shift.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="bind-toolbar">
+                        <input
+                            type="text"
+                            id="bind-search"
+                            class="text-ctrl"
+                            placeholder="Filter actions..."
+                        />
+                        <div class="ws-mod-row">
+                            <span>WS Switch:</span>
+                            <input
+                                type="text"
+                                id="cfg-ws-switch-mod"
+                                class="bind-input bind-xs"
+                                value="Alt"
+                            />
+                            <span>WS Move:</span>
+                            <input
+                                type="text"
+                                id="cfg-ws-move-mod"
+                                class="bind-input bind-xs"
+                                value="Alt+Shift"
+                            />
+                        </div>
+                    </div>
+                    <div class="bind-grid" id="binds-box"></div>
+
+                    <div class="sub-label sub-spacer">
+                        Custom App Spawn Hotkeys (wm.spawn)
+                    </div>
+                    <div class="app-form-row">
+                        <input
+                            type="text"
+                            id="spawn-key"
+                            placeholder="Shortcut (e.g. Alt+Return)"
+                        />
+                        <input
+                            type="text"
+                            id="spawn-cmd"
+                            placeholder="Command (e.g. wt.exe)"
+                        />
+                        <button id="spawn-add" class="btn btn-secondary btn-sm">
+                            Add Bind
+                        </button>
+                    </div>
+                    <div class="apps-list" id="spawns-box"></div>
+                </div>
+            </div>
+
+            <div class="panel view-panel">
+                <div class="preview-card">
+                    <div class="preview-header">
+                        <span class="panel-tag">DIRECT2D LIVE PREVIEW</span>
+                        <div class="preview-actions">
+                            <button id="toggle-wins" class="btn btn-sm">
+                                Windows: 3
+                            </button>
+                            <button id="cycle-focus" class="btn btn-sm">
+                                Cycle Focus
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="preview-screen" id="preview-screen">
+                        <div class="prev-isle" id="prev-isle">
+                            <span class="isle-ws" id="prev-isle-ws">WS 1</span>
+                            <span class="isle-title">main.cpp - QuireTWM</span>
+                            <span class="isle-stats">12% | 44%</span>
+                        </div>
+
+                        <div class="prev-ws-strip" id="prev-ws-strip">
+                            <span class="ws-dot is-active" data-ws="1"></span>
+                            <span class="ws-dot has-win" data-ws="2"></span>
+                            <span class="ws-dot" data-ws="3"></span>
+                            <span class="ws-dot" data-ws="4"></span>
+                            <span class="ws-dot" data-ws="5"></span>
+                        </div>
+
+                        <div class="prev-ribbon" id="prev-ribbon">
+                            <div class="preview-col" id="prev-col-1">
+                                <div
+                                    class="preview-win is-active"
+                                    id="prev-win-1"
+                                >
+                                    <div class="win-header">main.cpp</div>
+                                    <div class="win-lines">
+                                        <div
+                                            class="line"
+                                            style="width: 72%"
+                                        ></div>
+                                        <div
+                                            class="line"
+                                            style="width: 48%"
+                                        ></div>
+                                        <div
+                                            class="line"
+                                            style="width: 85%"
+                                        ></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="preview-col" id="prev-col-2">
+                                <div class="preview-win" id="prev-win-2">
+                                    <div class="win-header">wt.exe</div>
+                                    <div class="win-lines">
+                                        <div
+                                            class="line"
+                                            style="width: 55%"
+                                        ></div>
+                                        <div
+                                            class="line"
+                                            style="width: 65%"
+                                        ></div>
+                                    </div>
+                                </div>
+                                <div class="preview-win" id="prev-win-3">
+                                    <div class="win-header">build.log</div>
+                                    <div class="win-lines">
+                                        <div
+                                            class="line"
+                                            style="width: 42%"
+                                        ></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="prev-minimap" id="prev-minimap">
+                            <div class="mm-top">
+                                <span>WS 1 | 2 COLUMNS</span>
+                                <span class="mm-pct" id="mm-pct">100%</span>
+                            </div>
+                            <div class="mm-track">
+                                <div
+                                    class="mm-block is-active"
+                                    id="mm-b1"
+                                ></div>
+                                <div class="mm-stack">
+                                    <div class="mm-block" id="mm-b2"></div>
+                                    <div class="mm-block" id="mm-b3"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="code-card">
+                    <div class="code-header">
+                        <span class="panel-tag">LUA OUTPUT</span>
+                        <div class="code-meta">
+                            <span class="badge-dim" id="lua-lines-count"
+                                >0 lines</span
+                            >
+                            <span class="badge-mono"
+                                >%USERPROFILE%\.quire\config.lua</span
+                            >
+                        </div>
+                    </div>
+                    <pre class="code-body"><code id="code-output"></code></pre>
+                </div>
+            </div>
+        </div>
+
+        <script src="preview.js"></script>
+    </body>
+</html>

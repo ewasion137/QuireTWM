@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuireTWM - Tiling Window Manager for Windows</title>
+  <link rel="icon" type="image/png" href="assets/Quire.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body class="is-intro-active">
+  <div class="intro-overlay" id="intro-overlay" aria-hidden="true">
+    <div class="intro-grid"></div>
+    <img src="assets/Quire.png" alt="Quire Logo" class="intro-emblem" id="intro-emblem">
+
+    <div class="intro-window" id="intro-window">
+      <div class="intro-corner tl"></div>
+      <div class="intro-corner tr"></div>
+      <div class="intro-corner bl"></div>
+      <div class="intro-corner br"></div>
+
+      <div class="intro-emblem-slot" id="intro-emblem-slot"></div>
+
+      <div class="intro-banner-wrap">
+        <img src="assets/banner.svg" alt="QuireTWM" class="intro-banner">
+      </div>
+
+      <div class="intro-progress">
+        <div class="intro-progress-bar"></div>
+      </div>
+    </div>
+
+    <button type="button" class="intro-skip" id="intro-skip">Skip [ESC]</button>
+  </div>
+
+  <div class="bg-ribbon-field" id="bg-ribbon-field" aria-hidden="true"></div>
+  <div class="bg-vignette" aria-hidden="true"></div>
+
+  <header class="top-nav">
+    <div class="nav-inner">
+      <div class="brand">
+        <a href="index.html" class="brand-link">
+          <img src="assets/Quire.png" alt="" class="brand-logo">
+          <span class="brand-name">QUIRETWM</span>
+        </a>
+        <span class="version-tag" id="nav-version-tag">latest</span>
+      </div>
+
+      <nav class="nav-menu">
+        <a href="#preview" class="nav-link">Preview</a>
+        <a href="#simulator" class="nav-link">Simulator</a>
+        <a href="#features" class="nav-link">Modules</a>
+        <a href="#architecture" class="nav-link">Specs</a>
+        <a href="#bindings" class="nav-link">Shortcuts</a>
+        <a href="configgen.html" class="nav-link">Config Tool</a>
+        <a href="wiki.html" class="nav-link">Wiki</a>
+      </nav>
+
+      <div class="nav-cta">
+        <a href="https://github.com/ewasion137/QuireTWM" target="_blank" rel="noopener" class="link-muted">Source</a>
+        <a href="https://github.com/ewasion137/QuireTWM/releases/latest" id="nav-download-btn" class="action-btn">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-block">
+      <div class="system-chip hero-anim" style="--d: 0ms">Windows 10 / 11 Native 64-bit</div>
+      <h1 class="hero-title hero-anim" style="--d: 70ms">Horizontal ribbon tiling for your desktop</h1>
+      <p class="hero-summary hero-anim" style="--d: 140ms">
+        An infinite scrollable strip of windows. Native C++ and Win32 core, hardware Direct2D overlays and Lua 5.4 live configuration.
+      </p>
+
+      <div class="hero-actions hero-anim" style="--d: 210ms">
+        <a href="https://github.com/ewasion137/QuireTWM/releases/latest" id="hero-download-btn" class="hero-btn-primary">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2v8.5m0 0L4.5 7M8 10.5L11.5 7M2.5 13.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span id="hero-download-label">Download Latest Release</span>
+        </a>
+        <a href="configgen.html" class="hero-btn-secondary">Config Builder</a>
+      </div>
+
+      <div class="hero-meta hero-anim" id="release-meta" style="--d: 280ms">
+        Zero dependencies · Single binary · MIT License
+      </div>
+    </section>
+
+    <section id="preview" class="stage-section reveal-block">
+      <div class="stage-toolbar">
+        <div class="stage-meta">
+          <span class="meta-label">PREVIEW</span>
+          <span class="meta-sep">/</span>
+          <span class="meta-value">assets/new-preview.mp4</span>
+        </div>
+        <div class="stage-buttons">
+          <a href="https://github.com/ewasion137/QuireTWM/releases/latest" class="stage-btn" id="video-release-link">Release Notes</a>
+        </div>
+      </div>
+
+      <div class="video-frame">
+        <video id="preview-video" class="preview-video" autoplay muted loop playsinline controls preload="metadata">
+          <source src="assets/new-preview.mp4" type="video/mp4">
+        </video>
+        <div class="video-fallback is-hidden" id="video-fallback">
+          Video not found at <code>assets/new-preview.mp4</code>
+        </div>
+      </div>
+    </section>
+
+    <section id="simulator" class="stage-section reveal-block">
+      <div class="stage-toolbar">
+        <div class="stage-meta">
+          <span class="meta-label">RIBBON SIMULATOR</span>
+          <span class="meta-value" id="viewport-counter">Col 1 of 4</span>
+          <span class="meta-sep">/</span>
+          <span class="meta-value" id="viewport-width">Width: 100%</span>
+        </div>
+
+        <div class="stage-buttons">
+          <button class="stage-btn" id="btn-left" type="button">&larr; Left [H]</button>
+          <button class="stage-btn" id="btn-stack" type="button">Stack [J/K]</button>
+          <button class="stage-btn" id="btn-preset" type="button">Preset [D]</button>
+          <button class="stage-btn" id="btn-right" type="button">Right [L] &rarr;</button>
+        </div>
+      </div>
+
+      <div class="monitor-frame" id="stage">
+        <div class="tape-track" id="track">
+          <article class="tape-column col-large" data-col="0">
+            <div class="app-window active">
+              <div class="window-bar">
+                <span class="window-dot"></span>
+                <span class="window-title">workspace.cpp</span>
+                <span class="window-tag">Direct2D</span>
+              </div>
+              <div class="window-surface">
+                <pre><code>void Workspace::Focus(Column* target) {
+    if (!target) return;
+    camera.target_x = target->rect.left;
+    d2d_overlay.Redraw();
+}</code></pre>
+              </div>
+            </div>
+          </article>
+
+          <article class="tape-column col-medium" data-col="1">
+            <div class="app-window">
+              <div class="window-bar">
+                <span class="window-dot"></span>
+                <span class="window-title">powershell.exe</span>
+                <span class="window-tag">IPC</span>
+              </div>
+              <div class="window-surface">
+                <pre><code>quire-cli focus right
+quire-cli preset
+status: OK</code></pre>
+              </div>
+            </div>
+            <div class="app-window">
+              <div class="window-bar">
+                <span class="window-dot"></span>
+                <span class="window-title">build.log</span>
+                <span class="window-tag">MSVC</span>
+              </div>
+              <div class="window-surface">
+                <pre><code>[1/1] cl.exe /O2 quire.cpp
+Binary output: 842 KB
+Zero dependencies</code></pre>
+              </div>
+            </div>
+          </article>
+
+          <article class="tape-column col-medium" data-col="2">
+            <div class="app-window">
+              <div class="window-bar">
+                <span class="window-dot"></span>
+                <span class="window-title">debug_view</span>
+                <span class="window-tag">Events</span>
+              </div>
+              <div class="window-surface">
+                <pre><code>WinEventHook: active
+Trackpad swipe: 240px/s
+Spring step: converged</code></pre>
+              </div>
+            </div>
+          </article>
+
+          <article class="tape-column col-large" data-col="3">
+            <div class="app-window">
+              <div class="window-bar">
+                <span class="window-dot"></span>
+                <span class="window-title">metrics.sys</span>
+                <span class="window-tag">Stats</span>
+              </div>
+              <div class="window-surface">
+                <pre><code>RAM: 18.4 MB
+Threads: 2
+Frame time: 0.8ms</code></pre>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div class="stage-footer">
+        Keys: [H] [L] columns, [J] [K] stack, [D] width preset, or click any window directly.
+      </div>
+    </section>
+
+    <section id="features" class="specs-section reveal-block">
+      <div class="block-title">
+        <span class="block-num">01</span>
+        <h2>Built-in Modules</h2>
+      </div>
+
+      <div class="specs-grid">
+        <div class="spec-card">
+          <div class="spec-head">TOP HUD</div>
+          <h3>Dynamic Isle</h3>
+          <p>Interactive pill with media controls, Pomodoro timer, stopwatch, quick notes and live CPU, RAM and battery stats.</p>
+        </div>
+
+        <div class="spec-card">
+          <div class="spec-head">NAVIGATION</div>
+          <h3>Minimap & WS Strip</h3>
+          <p>Auto-hiding bottom ribbon preview and a left-edge workspace strip with clickable slots and smooth spring transitions.</p>
+        </div>
+
+        <div class="spec-card">
+          <div class="spec-head">WORKFLOW</div>
+          <h3>Launcher & Scratchpad</h3>
+          <p>Built-in command palette on Alt+Space plus a drop-down terminal overlay with instant focus restore.</p>
+        </div>
+
+        <div class="spec-card">
+          <div class="spec-head">MULTI-MONITOR</div>
+          <h3>Per-Monitor Ribbon</h3>
+          <p>Independent or synced workspaces across displays, cross-monitor window moves and separate monitor opacity.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="specs-section reveal-block">
+      <div class="block-title">
+        <span class="block-num">02</span>
+        <h2>Architecture Specs</h2>
+      </div>
+
+      <div class="arch-grid">
+        <div class="arch-item">
+          <div class="arch-key">KERNEL</div>
+          <div class="arch-body">
+            <h3>Native Win32 Loop</h3>
+            <p>Runs through WinEvent hooks and raw window messages without background polling loops.</p>
+          </div>
+        </div>
+
+        <div class="arch-item">
+          <div class="arch-key">PHYSICS</div>
+          <div class="arch-body">
+            <h3>Analytical Spring Solver</h3>
+            <p>Closed-form damped harmonic oscillator plus 10 easing curves, 8 idle border effects and close animations.</p>
+          </div>
+        </div>
+
+        <div class="arch-item">
+          <div class="arch-key">RENDER</div>
+          <div class="arch-body">
+            <h3>Direct2D Layer</h3>
+            <p>Borders, glow, shadows, Alt+Tab switcher and HUD elements drawn through the hardware GPU pipeline.</p>
+          </div>
+        </div>
+
+        <div class="arch-item">
+          <div class="arch-key">CONTROL</div>
+          <div class="arch-body">
+            <h3>Lua 5.4 Runtime</h3>
+            <p>Configure gaps, colors, keybindings, autostart, floating rules and event hooks with live reload.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="bindings" class="bindings-section reveal-block">
+      <div class="block-title">
+        <span class="block-num">03</span>
+        <h2>Default Shortcuts</h2>
+      </div>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Keys</th>
+              <th>Operation</th>
+              <th>Context</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>H</kbd> / <kbd>L</kbd></td>
+              <td>Move camera focus to adjacent column</td>
+              <td>Ribbon</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>J</kbd> / <kbd>K</kbd></td>
+              <td>Move focus down and up within column</td>
+              <td>Stack</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> / <kbd>L</kbd></td>
+              <td>Move column left or right</td>
+              <td>Layout</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>K</kbd> / <kbd>J</kbd></td>
+              <td>Move window up or down inside stacked column</td>
+              <td>Stack</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>D</kbd></td>
+              <td>Toggle width ratio: 50%, 66%, 100%</td>
+              <td>Column</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>,</kbd> / <kbd>.</kbd></td>
+              <td>Consume window into column or expel window</td>
+              <td>Stack</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>O</kbd></td>
+              <td>Toggle workspace ribbon overview</td>
+              <td>Ribbon</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>G</kbd></td>
+              <td>Toggle Jump Mode (letter teleport on any layout)</td>
+              <td>Navigate</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>P</kbd></td>
+              <td>Pin / unpin sticky floating window across workspaces</td>
+              <td>Float</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>LMB</kbd> / <kbd>RMB</kbd></td>
+              <td>Drag to move or resize floating windows anywhere</td>
+              <td>Float</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>`</kbd></td>
+              <td>Toggle drop-down scratchpad window</td>
+              <td>Global</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>1..9</kbd></td>
+              <td>Switch active workspace index</td>
+              <td>Global</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>Space</kbd></td>
+              <td>Open program launcher</td>
+              <td>System</td>
+            </tr>
+            <tr>
+              <td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> / <kbd>R</kbd></td>
+              <td>Save or restore layout session</td>
+              <td>Session</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="cta-banner reveal-block">
+      <div class="cta-inner">
+        <div>
+          <h3>Build your own layout</h3>
+          <p>Generate a complete config.lua with live Direct2D preview, custom keybindings and physics testing.</p>
+        </div>
+        <div class="cta-actions">
+          <a href="configgen.html" class="action-btn">Launch Config Builder</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottom-footer">
+    <div class="footer-inner">
+      <span>QuireTWM Project</span>
+      <div class="footer-links">
+        <button type="button" class="footer-replay-btn" id="replay-intro-btn">Replay Intro</button>
+        <a href="configgen.html">Configuration</a>
+        <a href="https://github.com/ewasion137/QuireTWM/releases/latest">Latest Release</a>
+        <a href="https://github.com/ewasion137/QuireTWM">GitHub</a>
+        <a href="wiki.html">Wiki</a>
+        <a href="https://github.com/ewasion137/QuireTWM/blob/main/LICENSE">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="web.js"></script>
+</body>
+</html>
