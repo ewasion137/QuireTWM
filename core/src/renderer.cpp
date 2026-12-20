@@ -315,8 +315,17 @@ void Renderer::end_draw() {
     if (SUCCEEDED(hr) && dcomp_device) {
         hr = dcomp_device->Commit();
     }
-    if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED ||
-        hr == DXGI_ERROR_DEVICE_RESET || FAILED(hr)) {
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+        release_target_resources();
+        if (d3d_context) {
+            d3d_context->Release();
+            d3d_context = nullptr;
+        }
+        if (d3d_device) {
+            d3d_device->Release();
+            d3d_device = nullptr;
+        }
+    } else if (hr == D2DERR_RECREATE_TARGET || FAILED(hr)) {
         release_target_resources();
     }
 }

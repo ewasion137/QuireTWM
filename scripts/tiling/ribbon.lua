@@ -56,7 +56,7 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
         local grid_rows = (n <= 3) and 1 or math.ceil(n / grid_cols)
         local cell_w = math.floor((ww - pad * 2 - (grid_cols - 1) * gap) / grid_cols)
         local cell_h = (grid_rows == 1) and math.floor(wh * 0.65) or
-                           math.floor((wh - pad * 2 - (grid_rows - 1) * gap) / grid_rows)
+            math.floor((wh - pad * 2 - (grid_rows - 1) * gap) / grid_rows)
         local start_y = (grid_rows == 1) and (wy + math.floor((wh - cell_h) * 0.5)) or (wy + pad)
 
         for c_idx, col in ipairs(cols) do
@@ -132,7 +132,6 @@ function ribbon.arrange(ws, wx, wy, ww, wh, cfg, focused_hwnd, overview_active)
     return targets, target_cam_x, max_cam_x, content_right
 end
 
-
 function ribbon.add_window(ws, hwnd, focused_hwnd, default_width)
     local active_col_idx = nil
     if focused_hwnd then
@@ -151,7 +150,7 @@ function ribbon.add_window(ws, hwnd, focused_hwnd, default_width)
 
     local new_col = {
         width = default_width or 1.0,
-        windows = {hwnd}
+        windows = { hwnd }
     }
 
     if active_col_idx and active_col_idx <= #ws.columns then
@@ -272,7 +271,7 @@ function ribbon.cycle_preset(ws, focused_hwnd)
         return
     end
 
-    local presets = {1.0, 0.666, 0.50}
+    local presets = { 1.0, 0.666, 0.50 }
     local next_ratio = presets[1]
     local cur_w = target_col.width or 1.0
 
@@ -344,7 +343,7 @@ function ribbon.expel_window(ws, focused_hwnd, dir)
     table.remove(src_col.windows, row_idx)
     local new_col = {
         width = src_col.width or 1.0,
-        windows = {focused_hwnd}
+        windows = { focused_hwnd }
     }
     local insert_idx = (dir == "left") and col_idx or (col_idx + 1)
     table.insert(ws.columns, insert_idx, new_col)
@@ -360,6 +359,34 @@ function ribbon.resize_column(ws, focused_hwnd, delta)
                 return true
             end
         end
+    end
+    return false
+end
+
+function ribbon.move_window_vertical(ws, focused_hwnd, dir)
+    local col_idx, row_idx = nil, nil
+    for c_idx, col in ipairs(ws.columns) do
+        for r_idx, w in ipairs(col.windows) do
+            if w == focused_hwnd then
+                col_idx = c_idx
+                row_idx = r_idx
+                break
+            end
+        end
+        if col_idx then
+            break
+        end
+    end
+    if not col_idx then
+        return false
+    end
+    local wins = ws.columns[col_idx].windows
+    if dir == "up" and row_idx > 1 then
+        wins[row_idx], wins[row_idx - 1] = wins[row_idx - 1], wins[row_idx]
+        return true
+    elseif dir == "down" and row_idx < #wins then
+        wins[row_idx], wins[row_idx + 1] = wins[row_idx + 1], wins[row_idx]
+        return true
     end
     return false
 end

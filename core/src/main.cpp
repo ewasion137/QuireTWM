@@ -11,12 +11,15 @@
 #define WM_QUIRE_ALTTAB (WM_USER + 501)
 #define WM_QUIRE_RELOAD (WM_USER + 504)
 #define WM_QUIRE_TRAY (WM_USER + 505)
+#define WM_QUIRE_SHOW_TRAY (WM_USER + 506)
 
 #define ID_TRAY_EXIT 1001
 #define ID_TRAY_OPEN_CONFIG 1002
 #define ID_TRAY_RELOAD_CONFIG 1003
 #define ID_TRAY_SAVE_SESSION 1005
 #define ID_TRAY_RESTORE_SESSION 1006
+#define ID_TRAY_RUN_STARTUP 1007
+#define ID_TRAY_TUTORIAL 1008
 #define ID_TRAY_APP_BASE 2000
 
 #include "../include/alttab.hpp"
@@ -58,6 +61,14 @@ HWND g_tray_hwnd = NULL;
 static std::atomic<bool> g_tray_menu_open{false};
 namespace fs = std::filesystem;
 std::vector<int> g_registered_hotkeys;
+struct FallbackHotkey {
+    int id;
+    UINT mod;
+    UINT vk;
+};
+static std::vector<FallbackHotkey> g_fallback_hotkeys;
+static std::mutex g_fallback_hotkey_mutex;
+static DWORD g_main_thread_id = 0;
 NOTIFYICONDATAA g_nid = {};
 bool g_running = true;
 int g_target_fps = 100;
@@ -74,7 +85,7 @@ static bool g_input_capture = false;
 static uint64_t g_perf_move_calls = 0;
 static uint64_t g_perf_move_us = 0;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
 static FILE *g_debug_log = nullptr;
 static std::mutex g_debug_log_mutex;
 static HWND g_slow_move_hwnd = nullptr;
@@ -189,16 +200,55 @@ int DetectMonitorRefreshRate() {
 
 void UpdateTargetFps() {
     int rate = DetectMonitorRefreshRate();
-    if (g_lua) {
+    {
         std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-        sol::object obj = (*g_lua)["Quire"]["config"]["fps_cap"];
-        if (obj.is<int>()) {
-            int val = obj.as<int>();
-            if (val > 0)
-                rate = val;
+        if (g_lua) {
+            sol::object obj = (*g_lua)["Quire"]["config"]["fps_cap"];
+            if (obj.is<int>()) {
+                int val = obj.as<int>();
+                if (val > 0)
+                    rate = val;
+            }
         }
     }
     g_target_fps = rate;
+}
+
+static bool IsStartupEnabled() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER,
+                      "Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+                      KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    DWORD size = 0;
+    bool exists = (RegQueryValueExA(hKey, "QuireTWM", nullptr, &type, nullptr,
+                                    &size) == ERROR_SUCCESS);
+    RegCloseKey(hKey);
+    return exists;
+}
+
+static void SetStartupEnabled(bool enable) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER,
+                      "Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+                      KEY_SET_VALUE, &hKey) != ERROR_SUCCESS) {
+        return;
+    }
+    if (enable) {
+        char exePath[MAX_PATH] = {0};
+        DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+        if (len > 0) {
+            std::string quoted = "\"" + std::string(exePath, len) + "\"";
+            RegSetValueExA(hKey, "QuireTWM", 0, REG_SZ,
+                           reinterpret_cast<const BYTE *>(quoted.c_str()),
+                           static_cast<DWORD>(quoted.size() + 1));
+        }
+    } else {
+        RegDeleteValueA(hKey, "QuireTWM");
+    }
+    RegCloseKey(hKey);
 }
 
 void ShowTrayMenu(HWND hwnd) {
@@ -243,11 +293,16 @@ void ShowTrayMenu(HWND hwnd) {
         AppendMenuA(hSubMenu, MF_GRAYED, 0, "No apps configured");
     }
 
+    bool startup_on = IsStartupEnabled();
+
     AppendMenuA(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSubMenu),
                 "Launcher");
     AppendMenuA(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuA(hMenu, MF_STRING, ID_TRAY_OPEN_CONFIG, "Open config.lua");
     AppendMenuA(hMenu, MF_STRING, ID_TRAY_RELOAD_CONFIG, "Reload Config");
+    AppendMenuA(hMenu, MF_STRING, ID_TRAY_TUTORIAL, "Run Tutorial");
+    AppendMenuA(hMenu, MF_STRING | (startup_on ? MF_CHECKED : MF_UNCHECKED),
+                ID_TRAY_RUN_STARTUP, "Start with Windows");
     AppendMenuA(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuA(hMenu, MF_STRING, ID_TRAY_SAVE_SESSION,
                 "Save Window Positions");
@@ -281,6 +336,15 @@ void ShowTrayMenu(HWND hwnd) {
         if (g_overlay_hwnd && IsWindow(g_overlay_hwnd)) {
             PostMessageA(g_overlay_hwnd, WM_QUIRE_RELOAD, 0, 0);
         }
+    } else if (cmd == ID_TRAY_RUN_STARTUP) {
+        SetStartupEnabled(!startup_on);
+    } else if (cmd == ID_TRAY_TUTORIAL) {
+        if (g_lua) {
+            std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+            sol::protected_function fn = (*g_lua)["Quire"]["start_tutorial"];
+            if (fn.valid())
+                fn();
+        }
     } else if (cmd >= ID_TRAY_APP_BASE &&
                cmd < ID_TRAY_APP_BASE + static_cast<int>(g_tray_apps.size())) {
         size_t idx = static_cast<size_t>(cmd - ID_TRAY_APP_BASE);
@@ -307,8 +371,14 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                              LPARAM lParam) {
     if (msg == WM_QUIRE_TRAY) {
         if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
-            ShowTrayMenu(hwnd);
+            // Открываем меню асинхронно, чтобы сразу вернуть управление
+            // explorer.exe
+            PostMessageA(hwnd, WM_QUIRE_SHOW_TRAY, 0, 0);
         }
+        return 0;
+    }
+    if (msg == WM_QUIRE_SHOW_TRAY) {
+        ShowTrayMenu(hwnd);
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
@@ -319,12 +389,6 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     switch (msg) {
     case WM_NCHITTEST:
         return HTTRANSPARENT;
-    case WM_QUIRE_TRAY: {
-        if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
-            ShowTrayMenu(hwnd);
-        }
-        return 0;
-    }
     case WM_QUIRE_RELOAD: {
         if (!g_lua)
             return 0;
@@ -352,20 +416,27 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
     case WM_QUIRE_IPC: {
         auto *ipcm = reinterpret_cast<IPCMessage *>(lParam);
-        if (ipcm && g_lua) {
+        if (ipcm) {
             std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-            sol::protected_function fn = (*g_lua)["Quire"]["on_ipc_request"];
-            if (fn.valid()) {
-                auto res = fn(ipcm->request);
-                if (res.valid()) {
-                    ipcm->response = res.get<std::string>();
+            if (g_lua) {
+                sol::protected_function fn =
+                    (*g_lua)["Quire"]["on_ipc_request"];
+                if (fn.valid()) {
+                    auto res = fn(ipcm->request);
+                    if (res.valid()) {
+                        ipcm->response = res.get<std::string>();
+                    } else {
+                        sol::error err = res;
+                        ipcm->response = "LUA ERROR: " + std::string(err.what());
+                    }
                 } else {
-                    sol::error err = res;
-                    ipcm->response = "LUA ERROR: " + std::string(err.what());
+                    ipcm->response = "ERROR: IPC handler missing";
                 }
-            } else {
-                ipcm->response = "ERROR: IPC handler missing";
             }
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+            DebugLog("[IPC] req='%s' resp_len=%zu", ipcm->request,
+                     ipcm->response.size());
+#endif
         }
         return 1;
     }
@@ -376,12 +447,14 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
             int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
             SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE);
-            if (g_lua) {
+            {
                 std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-                sol::protected_function fn =
-                    (*g_lua)["Quire"]["on_monitors_changed"];
-                if (fn.valid())
-                    fn();
+                if (g_lua) {
+                    sol::protected_function fn =
+                        (*g_lua)["Quire"]["on_monitors_changed"];
+                    if (fn.valid())
+                        fn();
+                }
             }
         }
         return 0;
@@ -394,12 +467,14 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE);
         g_renderer.init(hwnd);
-        if (g_lua) {
+        {
             std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-            sol::protected_function fn =
-                (*g_lua)["Quire"]["on_monitors_changed"];
-            if (fn.valid())
-                fn();
+            if (g_lua) {
+                sol::protected_function fn =
+                    (*g_lua)["Quire"]["on_monitors_changed"];
+                if (fn.valid())
+                    fn();
+            }
         }
         return 0;
     }
@@ -431,10 +506,6 @@ static FloatDragState g_drag;
 
 static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode != HC_ACTION || !g_lua || g_tray_menu_open.load()) {
-        return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
-    }
-
-    if (nCode != HC_ACTION || !g_lua) {
         return CallNextHookEx(g_mouse_hook, nCode, wParam, lParam);
     }
 
@@ -490,7 +561,17 @@ static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
                     GetWindowRect(target, &g_drag.start_rect);
                     g_drag.active = true;
                     g_drag.needs_focus = true;
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+                    DebugLog("[DRAG] start hwnd=0x%zX resize=%d",
+                             reinterpret_cast<size_t>(target),
+                             g_drag.is_resize ? 1 : 0);
+#endif
                     return 1;
+                } else {
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+                    DebugLog("[DRAG] skip (not floating) hwnd=0x%zX",
+                             reinterpret_cast<size_t>(target));
+#endif
                 }
             }
         }
@@ -547,11 +628,7 @@ static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
 
 static LRESULT CALLBACK InputKeyboardProc(int nCode, WPARAM wParam,
                                           LPARAM lParam) {
-    if (nCode != HC_ACTION || !g_input_capture || !g_lua ||
-        g_tray_menu_open.load()) {
-        return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
-    }
-    if (nCode != HC_ACTION || !g_input_capture || !g_lua) {
+    if (nCode != HC_ACTION || !g_lua || g_tray_menu_open.load()) {
         return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
     }
 
@@ -569,6 +646,37 @@ static LRESULT CALLBACK InputKeyboardProc(int nCode, WPARAM wParam,
         return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
     }
 
+    if ((wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) && !g_input_capture) {
+        std::lock_guard<std::mutex> lock(g_fallback_hotkey_mutex);
+        if (!g_fallback_hotkeys.empty()) {
+            UINT cur_mod = 0;
+            if (GetAsyncKeyState(VK_MENU) & 0x8000)
+                cur_mod |= MOD_ALT;
+            if (GetAsyncKeyState(VK_CONTROL) & 0x8000)
+                cur_mod |= MOD_CONTROL;
+            if (GetAsyncKeyState(VK_SHIFT) & 0x8000)
+                cur_mod |= MOD_SHIFT;
+            if ((GetAsyncKeyState(VK_LWIN) & 0x8000) ||
+                (GetAsyncKeyState(VK_RWIN) & 0x8000))
+                cur_mod |= MOD_WIN;
+
+            for (const auto &fh : g_fallback_hotkeys) {
+                if (fh.vk == vk && fh.mod == cur_mod) {
+                    if (g_main_thread_id != 0) {
+                        PostThreadMessageA(g_main_thread_id, WM_HOTKEY,
+                                           static_cast<WPARAM>(fh.id), 0);
+                    }
+                    return 1;
+                }
+            }
+        }
+        return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
+    }
+
+    if (!g_input_capture) {
+        return CallNextHookEx(g_input_hook, nCode, wParam, lParam);
+    }
+
     if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
         bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
         bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -582,7 +690,8 @@ static LRESULT CALLBACK InputKeyboardProc(int nCode, WPARAM wParam,
             kbdState[VK_MENU] = 0x80;
         if (GetKeyState(VK_CAPITAL) & 0x0001)
             kbdState[VK_CAPITAL] = 0x01;
-        kbdState[vk] = 0x80;
+        if (vk < 256)
+            kbdState[vk] = 0x80;
 
         HWND fg = GetForegroundWindow();
         DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
@@ -657,14 +766,16 @@ bool IsGameFullscreenActive() {
         RECT mr = mi.rcMonitor;
         if (rc.left <= mr.left && rc.top <= mr.top && rc.right >= mr.right &&
             rc.bottom >= mr.bottom) {
-            if (g_lua) {
+            {
                 std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-                sol::protected_function is_managed =
-                    (*g_lua)["Quire"]["is_managed"];
-                if (is_managed.valid()) {
-                    auto res = is_managed(reinterpret_cast<size_t>(fg));
-                    if (res.valid() && res.get<bool>())
-                        return false;
+                if (g_lua) {
+                    sol::protected_function is_managed =
+                        (*g_lua)["Quire"]["is_managed"];
+                    if (is_managed.valid()) {
+                        auto res = is_managed(reinterpret_cast<size_t>(fg));
+                        if (res.valid() && res.get<bool>())
+                            return false;
+                    }
                 }
             }
             return true;
@@ -735,6 +846,7 @@ void IPCServerThread() {
                 WriteFile(hPipe, msg.response.data(),
                           static_cast<DWORD>(msg.response.size()),
                           &bytesWritten, nullptr);
+                FlushFileBuffers(hPipe);
             }
         }
         DisconnectNamedPipe(hPipe);
@@ -761,7 +873,8 @@ bool IsToplevelWindow(HWND hwnd) {
 
     DWORD pid;
     GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == GetCurrentProcessId() || !IsWindowVisible(hwnd))
+    if (pid == GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
+        IsIconic(hwnd))
         return false;
 
     LONG ex_style = GetWindowLong(hwnd, GWL_EXSTYLE);
@@ -884,6 +997,18 @@ BOOL WINAPI ConsoleHandler(DWORD ctrlType) {
     return FALSE;
 }
 
+static bool IsShellSystemClass(HWND hwnd) {
+    char cls[64] = {0};
+    if (GetClassNameA(hwnd, cls, sizeof(cls)) <= 0)
+        return false;
+    return strcmp(cls, "Shell_TrayWnd") == 0 ||
+           strcmp(cls, "Shell_SecondaryTrayWnd") == 0 ||
+           strcmp(cls, "NotifyIconOverflowWindow") == 0 ||
+           strcmp(cls, "TopLevelWindowForOverflowXamlIsland") == 0 ||
+           strcmp(cls, "Progman") == 0 || strcmp(cls, "WorkerW") == 0 ||
+           strcmp(cls, "MSCTFIME UI") == 0 || strcmp(cls, "IME") == 0;
+}
+
 void CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd,
                            LONG idObject, LONG idChild, DWORD dwEventThread,
                            DWORD dwmsEventTime) {
@@ -892,8 +1017,19 @@ void CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd,
     if (event == 0x800B || event == 0x800A)
         return;
 
+    // Самый частый спам от браузеров/редакторов — пропускаем известные окна без
+    // захвата Lua-мьютекса
+    if (event == EVENT_OBJECT_NAMECHANGE) {
+        std::lock_guard<std::mutex> lock(g_managed_mutex);
+        if (g_managed_hwnds.find(hwnd) != g_managed_hwnds.end())
+            return;
+    }
+
     HWND root = GetAncestor(hwnd, GA_ROOT);
     if (root != hwnd)
+        return;
+
+    if (IsShellSystemClass(hwnd))
         return;
 
     if (event == EVENT_SYSTEM_MOVESIZESTART) {
@@ -901,13 +1037,15 @@ void CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd,
         if (ex_style & WS_EX_TOPMOST)
             return;
 
-        if (g_lua) {
+        {
             std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-            sol::protected_function is_tiled = (*g_lua)["Quire"]["is_tiled"];
-            if (is_tiled.valid()) {
-                auto res = is_tiled(reinterpret_cast<size_t>(hwnd));
-                if (res.valid() && res.get<bool>()) {
-                    PostMessageA(hwnd, WM_CANCELMODE, 0, 0);
+            if (g_lua) {
+                sol::protected_function is_tiled = (*g_lua)["Quire"]["is_tiled"];
+                if (is_tiled.valid()) {
+                    auto res = is_tiled(reinterpret_cast<size_t>(hwnd));
+                    if (res.valid() && res.get<bool>()) {
+                        PostMessageA(hwnd, WM_CANCELMODE, 0, 0);
+                    }
                 }
             }
         }
@@ -921,18 +1059,22 @@ void CALLBACK WinEventProc(HWINEVENTHOOK hWinEventHook, DWORD event, HWND hwnd,
             return;
     }
 
-    if (g_lua) {
+    {
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
         auto ev_t0 = std::chrono::steady_clock::now();
+#endif
         std::string title = GetWindowTextUtf8(hwnd);
         {
             std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
-            sol::protected_function dispatcher =
-                (*g_lua)["Quire"]["dispatch_event"];
-            if (dispatcher.valid()) {
-                dispatcher(event, reinterpret_cast<size_t>(hwnd), title);
+            if (g_lua) {
+                sol::protected_function dispatcher =
+                    (*g_lua)["Quire"]["dispatch_event"];
+                if (dispatcher.valid()) {
+                    dispatcher(event, reinterpret_cast<size_t>(hwnd), title);
+                }
             }
         }
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
         double ev_ms = std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - ev_t0)
                            .count();
@@ -959,6 +1101,7 @@ std::string GetConfigDirectory() {
 }
 
 int main() {
+    g_main_thread_id = GetCurrentThreadId();
     SystemParametersInfoA(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, NULL, 0);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -990,7 +1133,7 @@ int main() {
         });
 
         auto wm = lua.create_named_table("wm");
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
         wm.set_function("debug_log", [](const std::string &msg) {
             DebugLog("%s", msg.c_str());
             if (g_debug_log)
@@ -1043,6 +1186,18 @@ int main() {
                 g_registered_hotkeys.push_back(id);
                 return true;
             }
+            DWORD err = GetLastError();
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+            DebugLog("[HOTKEY_FAIL] id=%d mod=0x%X vk=0x%X err=%lu (LL hook "
+                     "fallback)",
+                     id, modifiers, vk, err);
+#endif
+            if (err == ERROR_HOTKEY_ALREADY_REGISTERED) {
+                std::lock_guard<std::mutex> lock(g_fallback_hotkey_mutex);
+                g_fallback_hotkeys.push_back({id, static_cast<UINT>(modifiers),
+                                              static_cast<UINT>(vk)});
+                return true;
+            }
             return false;
         });
 
@@ -1051,6 +1206,8 @@ int main() {
                 UnregisterHotKey(NULL, id);
             }
             g_registered_hotkeys.clear();
+            std::lock_guard<std::mutex> lock(g_fallback_hotkey_mutex);
+            g_fallback_hotkeys.clear();
         });
 
         wm.set_function("set_topmost", [](size_t hwnd, bool topmost) {
@@ -1355,24 +1512,38 @@ int main() {
             RECT windowRect;
             GetWindowRect(handle, &windowRect);
 
-            RECT frameRect = {0};
+            struct FrameMargins {
+                int lm, tm, rm, bm;
+            };
+            static std::unordered_map<HWND, FrameMargins> s_margin_cache;
+
             int lm = 0, tm = 0, rm = 0, bm = 0;
-            if (IsWindowVisible(handle) && windowRect.left > -10000 &&
-                SUCCEEDED(DwmGetWindowAttribute(handle,
-                                                DWMWA_EXTENDED_FRAME_BOUNDS,
-                                                &frameRect, sizeof(RECT))) &&
-                frameRect.right > frameRect.left &&
-                frameRect.bottom > frameRect.top) {
-                int clm = frameRect.left - windowRect.left;
-                int ctm = frameRect.top - windowRect.top;
-                int crm = windowRect.right - frameRect.right;
-                int cbm = windowRect.bottom - frameRect.bottom;
-                if (clm >= 0 && clm < 64 && ctm >= 0 && ctm < 64 && crm >= 0 &&
-                    crm < 64 && cbm >= 0 && cbm < 64) {
-                    lm = clm;
-                    tm = ctm;
-                    rm = crm;
-                    bm = cbm;
+            bool returning = (windowRect.left < -10000);
+            auto mit = s_margin_cache.find(handle);
+            if (mit != s_margin_cache.end() && !returning) {
+                lm = mit->second.lm;
+                tm = mit->second.tm;
+                rm = mit->second.rm;
+                bm = mit->second.bm;
+            } else if (IsWindowVisible(handle) && !returning) {
+                RECT frameRect = {0};
+                if (SUCCEEDED(DwmGetWindowAttribute(
+                        handle, DWMWA_EXTENDED_FRAME_BOUNDS, &frameRect,
+                        sizeof(RECT))) &&
+                    frameRect.right > frameRect.left &&
+                    frameRect.bottom > frameRect.top) {
+                    int clm = frameRect.left - windowRect.left;
+                    int ctm = frameRect.top - windowRect.top;
+                    int crm = windowRect.right - frameRect.right;
+                    int cbm = windowRect.bottom - frameRect.bottom;
+                    if (clm >= 0 && clm < 64 && ctm >= 0 && ctm < 64 &&
+                        crm >= 0 && crm < 64 && cbm >= 0 && cbm < 64) {
+                        lm = clm;
+                        tm = ctm;
+                        rm = crm;
+                        bm = cbm;
+                        s_margin_cache[handle] = {lm, tm, rm, bm};
+                    }
                 }
             }
 
@@ -1386,26 +1557,30 @@ int main() {
             int final_w = static_cast<int>(w) + lm + rm;
             int final_h = static_cast<int>(h) + tm + bm;
 
-            UINT flags = SWP_NOACTIVATE | SWP_DEFERERASE;
-            if (IsHungAppWindow(handle))
-                flags |= SWP_ASYNCWINDOWPOS;
             bool same_zorder = (wants_topmost == is_currently_topmost);
-            if (same_zorder)
-                flags |= SWP_NOZORDER;
-
             bool same_size = (std::abs(cur_w - static_cast<int>(w)) <= 1 &&
                               std::abs(cur_h - static_cast<int>(h)) <= 1);
-            if (same_size)
-                flags |= SWP_NOSIZE;
-            else
-                flags |= SWP_NOCOPYBITS;
-
             bool same_pos = (std::abs(cur_x - static_cast<int>(x)) <= 1 &&
                              std::abs(cur_y - static_cast<int>(y)) <= 1);
-            if (same_pos)
-                flags |= SWP_NOMOVE;
 
             if (!same_zorder || !same_size || !same_pos) {
+                UINT flags = SWP_NOACTIVATE | SWP_DEFERERASE;
+                if (same_zorder)
+                    flags |= SWP_NOZORDER;
+                if (same_size)
+                    flags |= SWP_NOSIZE;
+                else
+                    flags |= SWP_NOCOPYBITS;
+                if (same_pos)
+                    flags |= SWP_NOMOVE;
+
+                // Сдвиг без ресайза и смены Z-order не блокирует цикл на
+                // медленных окнах
+                if ((same_size && same_zorder && !returning) ||
+                    IsHungAppWindow(handle)) {
+                    flags |= SWP_ASYNCWINDOWPOS;
+                }
+
                 g_perf_move_calls++;
                 SetWindowPos(handle, insertAfter, final_x, final_y, final_w,
                              final_h, flags);
@@ -1414,7 +1589,7 @@ int main() {
                         std::chrono::steady_clock::now() - move_t0)
                         .count());
                 g_perf_move_us += move_dt_us;
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
                 double single_ms = static_cast<double>(move_dt_us) / 1000.0;
                 if (single_ms > g_slow_move_ms) {
                     g_slow_move_ms = single_ms;
@@ -1690,6 +1865,21 @@ int main() {
                 g_current_renderer->pop_clip();
         });
 
+        char buffer[MAX_PATH];
+        GetModuleFileNameA(NULL, buffer, MAX_PATH);
+        std::string path(buffer);
+        std::string exe_dir = path.substr(0, path.find_last_of("\\/"));
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+        std::string dbg_log_path = exe_dir + "\\quire_debug.log";
+        g_debug_log = _fsopen(dbg_log_path.c_str(), "w", _SH_DENYNO);
+        if (g_debug_log) {
+            DebugLog("=== QuireTWM Debug Log Started (PID=%lu) ===",
+                     GetCurrentProcessId());
+            fflush(g_debug_log);
+            LaunchDebugWatchdog(exe_dir, dbg_log_path);
+        }
+#endif
+
         WNDCLASSEXA wc = {sizeof(WNDCLASSEXA),
                           CS_HREDRAW | CS_VREDRAW,
                           OverlayWndProc,
@@ -1720,16 +1910,21 @@ int main() {
             (vh > 0 ? vh : GetSystemMetrics(SM_CYSCREEN)), NULL, NULL,
             wc.hInstance, NULL);
 
-        g_mouse_hook = SetWindowsHookExA(WH_MOUSE_LL, MouseProc,
-                                         GetModuleHandleA(NULL), 0);
-        g_input_hook = SetWindowsHookExA(WH_KEYBOARD_LL, InputKeyboardProc,
-                                         GetModuleHandleA(NULL), 0);
-
         g_overlay_hwnd = overlay_hwnd;
         SetLayeredWindowAttributes(overlay_hwnd, 0, 255, LWA_ALPHA);
 
-        if (!g_renderer.init(overlay_hwnd)) {
+        if (!overlay_hwnd || !g_renderer.init(overlay_hwnd)) {
+            DebugLog("[FATAL] Failed to initialize Renderer (overlay=%p)",
+                     overlay_hwnd);
             std::cerr << "Quire: Failed to initialize Renderer!" << std::endl;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+                g_lua = nullptr;
+            }
+            MessageBoxA(NULL,
+                        "QuireTWM failed to initialize Direct2D/D3D11 overlay "
+                        "renderer.",
+                        "QuireTWM Error", MB_OK | MB_ICONERROR);
             return -1;
         }
 
@@ -1762,20 +1957,11 @@ int main() {
         strcpy_s(g_nid.szTip, "QuireTWM");
         Shell_NotifyIconA(NIM_ADD, &g_nid);
 
-        char buffer[MAX_PATH];
-        GetModuleFileNameA(NULL, buffer, MAX_PATH);
-        std::string path(buffer);
-        std::string exe_dir = path.substr(0, path.find_last_of("\\/"));
-#ifndef NDEBUG
-        std::string dbg_log_path = exe_dir + "\\quire_debug.log";
-        g_debug_log = _fsopen(dbg_log_path.c_str(), "w", _SH_DENYNO);
-        if (g_debug_log) {
-            DebugLog("=== QuireTWM Debug Log Started (PID=%lu) ===",
-                     GetCurrentProcessId());
-            fflush(g_debug_log);
-            LaunchDebugWatchdog(exe_dir, dbg_log_path);
-        }
-#endif
+        std::string cur_pkg_path = lua["package"]["path"].get_or(std::string(""));
+        lua["package"]["path"] =
+            exe_dir + "\\scripts\\?.lua;" + exe_dir + "\\scripts\\ui\\?.lua;" +
+            exe_dir + "\\scripts\\tiling\\?.lua;" + cur_pkg_path;
+
         std::string script_path = exe_dir + "\\scripts\\main.lua";
 
         std::cout << "Quire: Loading core engine from " << script_path
@@ -1784,9 +1970,22 @@ int main() {
         sol::protected_function_result result = lua.script_file(script_path);
         if (!result.valid()) {
             sol::error err = result;
+            DebugLog("[FATAL] Lua script error: %s", err.what());
             std::cerr << "!!! LUA SCRIPT ERROR: " << err.what() << std::endl;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_lua_mutex);
+                g_lua = nullptr;
+            }
+            Shell_NotifyIconA(NIM_DELETE, &g_nid);
+            MessageBoxA(NULL, err.what(), "QuireTWM Lua Error",
+                        MB_OK | MB_ICONERROR);
             return 1;
         }
+
+        g_mouse_hook = SetWindowsHookExA(WH_MOUSE_LL, MouseProc,
+                                         GetModuleHandleA(NULL), 0);
+        g_input_hook = SetWindowsHookExA(WH_KEYBOARD_LL, InputKeyboardProc,
+                                         GetModuleHandleA(NULL), 0);
 
         UpdateTargetFps();
 
@@ -1835,7 +2034,7 @@ int main() {
         while (g_running) {
             g_perf_move_calls = 0;
             g_perf_move_us = 0;
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
             g_slow_move_ms = 0.0;
             g_slow_move_hwnd = nullptr;
             auto t_pump0 = clock::now();
@@ -1897,11 +2096,8 @@ int main() {
             POINT cur_pt;
             if (GetCursorPos(&cur_pt)) {
                 if (g_drag.active.load()) {
-                    bool btn_down =
-                        (GetAsyncKeyState(g_drag.is_resize ? VK_RBUTTON
-                                                           : VK_LBUTTON) &
-                         0x8000) != 0;
-                    if (!btn_down || !IsWindow(g_drag.hwnd)) {
+                    bool alt_down = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    if (!alt_down || !IsWindow(g_drag.hwnd)) {
                         g_drag.active = false;
                         g_drag.just_ended = true;
                     } else if (cur_pt.x != g_drag.last_pt.x ||
@@ -1958,7 +2154,7 @@ int main() {
                 }
             }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
             double pump_ms = std::chrono::duration<double, std::milli>(
                                  clock::now() - t_pump0)
                                  .count();
@@ -2028,7 +2224,7 @@ int main() {
                                      .count();
                 }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
                 fps_frames++;
                 if (frame_dt_ms > fps_worst_dt)
                     fps_worst_dt = frame_dt_ms;
@@ -2142,5 +2338,10 @@ int main() {
     }
     timeEndPeriod(1);
     CoUninitialize();
-    return 0;
+#if !defined(NDEBUG) || defined(QUIRE_TRACE)
+    if (g_debug_log) {
+        fclose(g_debug_log);
+        g_debug_log = nullptr;
+    }
+#endif
 }
