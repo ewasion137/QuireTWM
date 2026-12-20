@@ -8,7 +8,7 @@ QuireTWM reads its settings from one Lua file at:
 
 When you save this file, QuireTWM reloads your settings right away without a restart.
 
-Config Generator: https://ewasion137.github.io/Quire
+Config Generator: https://ewasion137.github.io/QuireTWM
 
 ---
 
@@ -84,6 +84,18 @@ Quire.config.smart_borders = false
 Quire.config.enable_isle = true
 Quire.config.enable_minimap = true
 Quire.config.enable_ws_strip = true
+
+-- Smoothly morph the active border between focused windows (false snaps instantly)
+Quire.config.focus_beam = true
+
+-- Show an edge overscroll indicator when scrolling past the first or last column
+Quire.config.rubber_band = true
+
+-- Show the interactive onboarding tutorial on first run (until tutorialpassed is saved)
+Quire.config.enable_tutorial = true
+
+-- Keys assigned to windows in Jump Mode (Alt+G, works on any keyboard layout)
+Quire.config.jump_keys = "ASDFJKLGHQWERTYUIOP"
 
 -- Print layout and focus debug logs to console
 Quire.config.debug = false
@@ -219,11 +231,14 @@ Add keybindings with `Quire.bind(keys, callback)`. You can use `Alt`, `Ctrl`, `S
 | :--- | :--- |
 | `Quire.focus_direction(dir)` | Move focus (`"left"`, `"right"`, `"up"` or `"down"`). |
 | `Quire.move_column(dir)` | Move the active column (`"left"` or `"right"`). |
+| `Quire.move_window_vertical(dir)` | Swap the active window `"up"` or `"down"` inside its stacked column. |
 | `Quire.consume_window(dir)` | Pull a window into the active column (`"left"` or `"right"`). |
 | `Quire.expel_window(dir)` | Push the active window out into its own column (`"left"` or `"right"`). |
 | `Quire.resize_column(delta)` | Change the active column width by a number like `0.08` or `-0.08`. |
 | `Quire.cycle_column_preset()` | Switch column width between 100%, 66% and 50%. |
 | `Quire.toggle_floating()` | Switch the active window between tiled and floating. |
+| `Quire.toggle_sticky()` | Pin or unpin a floating window across all workspaces on its monitor. |
+| `Quire.toggle_jump()` | Toggle Jump Mode to focus any window with a single keystroke (layout-independent). |
 | `Quire.toggle_fullscreen()` | Make the active window fill the screen or go back to normal. |
 | `Quire.safe_close_window(hwnd)` | Close a window with a close animation. |
 | `Quire.move_window_to_monitor(dir)` | Move the active window to another monitor (`"left"` or `"right"`). |
@@ -238,6 +253,7 @@ Add keybindings with `Quire.bind(keys, callback)`. You can use `Alt`, `Ctrl`, `S
 | `Quire.save_session()` | Save open windows and workspaces to `session.lua`. |
 | `Quire.restore_session()` | Reopen and place your saved layout. |
 | `Quire.toggle_launcher()` | Open or close the app launcher. |
+| `Quire.start_tutorial()` | Launch the interactive onboarding tutorial overlay. |
 | `Quire.reload_config()` | Reload `config.lua`. |
 
 ### Window Helpers (`wm`)
@@ -324,7 +340,9 @@ QuireTWM listens on the named pipe `\\.\pipe\quire`. Use the included `quirectl.
 | `preset` | Cycle column width preset. |
 | `close` | Close the active window. |
 | `reload` | Reload `config.lua`. |
+| `tutorial` | Start the interactive onboarding tutorial overlay. |
 | `clients` | List all tiled windows. |
+| `state` | Return full JSON state (`focused`, `active_mon`, `active_ws`, `monitors`, `windows`). |
 
 ---
 
@@ -366,6 +384,10 @@ Quire.config.smart_borders = false
 Quire.config.enable_isle = true
 Quire.config.enable_minimap = true
 Quire.config.enable_ws_strip = true
+Quire.config.focus_beam = true
+Quire.config.rubber_band = true
+Quire.config.enable_tutorial = true
+Quire.config.jump_keys = "ASDFJKLGHQWERTYUIOP"
 Quire.config.scratchpad_cmd = "alacritty.exe"
 Quire.config.trackpad_speed = 1.2
 
@@ -404,6 +426,8 @@ Quire.bind("Alt+J", function() Quire.focus_direction("down") end)
 -- Columns
 Quire.bind("Alt+Shift+H", function() Quire.move_column("left") end)
 Quire.bind("Alt+Shift+L", function() Quire.move_column("right") end)
+Quire.bind("Alt+Shift+K", function() Quire.move_window_vertical("up") end)
+Quire.bind("Alt+Shift+J", function() Quire.move_window_vertical("down") end)
 Quire.bind("Alt+Comma", function() Quire.consume_window("left") end)
 Quire.bind("Alt+Period", function() Quire.expel_window("right") end)
 Quire.bind("Alt+-", function() Quire.resize_column(-0.08) end)
@@ -412,6 +436,8 @@ Quire.bind("Alt+D", Quire.cycle_column_preset)
 
 -- Windows
 Quire.bind("Alt+V", Quire.toggle_floating)
+Quire.bind("Alt+P", Quire.toggle_sticky)
+Quire.bind("Alt+G", Quire.toggle_jump)
 Quire.bind("Alt+F", Quire.toggle_fullscreen)
 Quire.bind("Alt+Shift+Q", function()
     if Quire.focused_window then
