@@ -63,7 +63,7 @@ The binary and scripts will land in `build/Release/`. Launch `QuireTWM.exe` to r
 <h1 align="center">Configuration</h1>
 
 Your config lives at `%USERPROFILE%\.quire\config.lua`. Changes reload automatically on save.
-You can setup it manually or use [our site](https://ewasion137.github.io/Quire) to generate a config (Open the Config Generator tab.)
+You can setup it manually or use [our site](https://ewasion137.github.io/QuireTWM/) to generate a config (Open the Config Generator tab.)
 
 ---
 
@@ -101,4 +101,4 @@ Send raw commands directly through the named pipe `\\.\pipe\quire`:
 Supported commands: `focus <dir>`, `move <dir>`, `preset`, `workspace <id>`, `movetoworkspace <id>`, `movetomonitor <dir>`, `overview`, `togglefloating`, `fullscreen`, `reload`, `close` and `clients`.
 
 <h1 align="center">Visit our site.</h1>
-<h3 align="center">https://ewasion137.github.io/Quire</h3>
+<h3 align="center">https://ewasion137.github.io/QuireTWM/</h3>
